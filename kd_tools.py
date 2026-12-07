@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Helpers for finish_H4K16ac_KD.sh (needs numpy + matplotlib, both in the deepTools env).
+
+  kd_tools.py flank IN.mat.gz OUT.mat.gz [NBINS]
+      computeMatrix file -> same file with, per region and sample, the mean of the outer NBINS
+      bins on each side (default 10 = 500 bp at 50-bp bins) subtracted.
+  kd_tools.py zmax IN.mat.gz [PERCENTILE]
+      prints one colour-scale maximum for plotHeatmap (default 95th percentile of all values).
+  kd_tools.py peaks SPIKE.tab CPM.tab OUTPREFIX [ANNOTATED.tsv]
+      siMOF vs siSCR per peak, from multiBigwigSummary BED-file --outRawCounts tables.
+      Sample labels must start with SCR / MOF. ANNOTATED.tsv = annotate_peaks.R output, used to
+      split peaks into promoter (<=1 kb from a TSS), proximal (1-5 kb) and distal (>5 kb).
+      Writes OUTPREFIX.per_peak.tsv, .summary.tsv, .replicates.tsv and .log2fc.png,
+      .replicates.png, .scatter.png
+"""
+import gzip
+import json
+import sys
+import warnings
+
+import numpy as np
+
+warnings.simplefilter("ignore", RuntimeWarning)
+
+
+# ---------- computeMatrix files ----------
+def read_matrix(path):
+    with gzip.open(path, "rt") as fh:
+        header = fh.readline()
+        meta = json.loads(header[1:])
+        rows, vals = [], []
+        for line in fh:
+            f = line.rstrip("\n").split("\t")
+            rows.append(f[:6])
+            vals.append([float(x) for x in f[6:]])
+    return header, meta, rows, np.array(vals, dtype=float)
+
+
+def fmt(x):
+    return "nan" if np.isnan(x) else "%.5g" % x
+
+
+def cmd_flank(inp, out, nbins=10):
+    nbins = int(nbins)
+    header, meta, rows, v = read_matrix(inp)
+    b = meta["sample_boundaries"]
+    if v.size:
+        for i in range(len(b) - 1):
+            blk = v[:, b[i]:b[i + 1]]
+            k = max(1, min(nbins, blk.shape[1] // 2))
+            fl = np.nanmean(np.hstack([blk[:, :k], blk[:, -k:]]), axis=1)
+            v[:, b[i]:b[i + 1]] = blk - fl[:, None]
+    with gzip.open(out, "wt") as fh:
+        fh.write(header)
+        for r, x in zip(rows, v):
+            fh.write("\t".join(r + [fmt(y) for y in x]) + "\n")
+
+
+def cmd_zmax(inp, pct=95):
+    _, _, _, v = read_matrix(inp)
+    z = float(np.nanpercentile(v, float(pct))) if v.size else 1.0
+    print("%.4g" % (z if z > 0 else 1e-3))
+
+
+# ---------- per-peak comparison ----------
+CLASSES = ["promoter (<=1 kb)", "proximal (1-5 kb)", "distal (>5 kb)"]
+
+
+def nochr(c):
+    return c[3:] if c.startswith("chr") else c
+
+
+def read_tab(path):
+    with open(path) as fh:
+        labels = [h.strip("#'\" ") for h in fh.readline().rstrip("\n").split("\t")[3:]]
+        d = {}
+        for line in fh:
+            f = line.rstrip("\n").split("\t")
+            d[(f[0], int(f[1]), int(f[2]))] = [float(x) for x in f[3:]]
+    return labels, d
+
+
+def read_annot(path):
+    out = {}
+    with open(path) as fh:
+        ix = {h: i for i, h in enumerate(fh.readline().rstrip("\n").split("\t"))}
+        for line in fh:
+            f = line.rstrip("\n").split("\t")
+            try:
+                d = abs(float(f[ix["distanceToTSS"]]))
+                key = (nochr(f[ix["seqnames"]]), int(float(f[ix["start"]])), int(float(f[ix["end"]])))
+            except (ValueError, IndexError):
+                continue
+            out[key] = CLASSES[0] if d <= 1000 else (CLASSES[1] if d <= 5000 else CLASSES[2])
+    return out
+
+
+def cmd_peaks(spike, cpm, prefix, annot=None):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    labels, S = read_tab(spike)
+    lc, C = read_tab(cpm)
+    if labels != lc:
+        sys.exit("sample labels differ between %s and %s" % (spike, cpm))
+    scr = [i for i, l in enumerate(labels) if l.startswith("SCR")]
+    mof = [i for i, l in enumerate(labels) if l.startswith("MOF")]
+    if not scr or not mof:
+        sys.exit("need labels starting with SCR and MOF, got %s" % labels)
+    keys = sorted(k for k in S if k in C)
+    w = np.array([k[2] - k[1] for k in keys], dtype=float)
+    data = {"spike-in": np.nan_to_num(np.array([S[k] for k in keys], dtype=float)),
+            "CPM": np.nan_to_num(np.array([C[k] for k in keys], dtype=float))}
+
+    if annot:
+        a = read_annot(annot)
+        cls = np.array([a.get((nochr(k[0]), k[1], k[2]), "unannotated") for k in keys], dtype=object)
+    else:
+        cls = np.array(["all"] * len(keys), dtype=object)
+    groups = ["all"] + [c for c in CLASSES if (cls == c).any()]
+
+    res = {}
+    for name, X in data.items():
+        a = X[:, scr].mean(1)
+        b = X[:, mof].mean(1)
+        pos = a[a > 0]
+        eps = 0.05 * float(np.median(pos)) if pos.size else 1e-3   # pseudocount: 5% of a typical peak
+        res[name] = (a, b, np.log2((b + eps) / (a + eps)), eps)
+
+    # per-peak table
+    with open(prefix + ".per_peak.tsv", "w") as fh:
+        cols = ["chr", "start", "end", "width", "class"] + ["spike_" + l for l in labels]
+        for name in res:
+            t = name.replace("-", "")
+            cols += [t + "_siSCR_mean", t + "_siMOF_mean", t + "_log2FC_siMOF_vs_siSCR"]
+        fh.write("\t".join(cols) + "\n")
+        for i, k in enumerate(keys):
+            row = [k[0], str(k[1]), str(k[2]), str(int(w[i])), cls[i]] + [fmt(x) for x in data["spike-in"][i]]
+            for name in res:
+                a, b, l, _ = res[name]
+                row += [fmt(a[i]), fmt(b[i]), "%.3f" % l[i]]
+            fh.write("\t".join(row) + "\n")
+
+    # summary: per normalization and peak class
+    lines = ["normalization\tpeaks\tn\tmedian log2FC (siMOF/siSCR)\t% down >2x\t% up >2x\tsiMOF/siSCR total signal in peaks"]
+    for name in res:
+        a, b, l, _ = res[name]
+        for g in groups:
+            m = np.ones(len(keys), bool) if g == "all" else (cls == g)
+            n = int(m.sum())
+            if n == 0:
+                continue
+            tot = (b[m] * w[m]).sum() / max((a[m] * w[m]).sum(), 1e-12)
+            lines.append("%s\t%s\t%d\t%.3f\t%.1f\t%.1f\t%.3f" % (
+                name, g, n, np.median(l[m]), 100 * (l[m] < -1).mean(), 100 * (l[m] > 1).mean(), tot))
+    with open(prefix + ".summary.tsv", "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+    # per-replicate total signal in peaks, relative to the siSCR mean (the replicate-level readout)
+    rel = {}
+    with open(prefix + ".replicates.tsv", "w") as fh:
+        fh.write("sample\tspike-in signal in peaks\tspike-in rel. to siSCR\tCPM signal in peaks\tCPM rel. to siSCR\n")
+        for name, X in data.items():
+            tot = (X * w[:, None]).sum(0)
+            rel[name] = tot / tot[scr].mean()
+        tS = (data["spike-in"] * w[:, None]).sum(0)
+        tC = (data["CPM"] * w[:, None]).sum(0)
+        for i, l in enumerate(labels):
+            fh.write("%s\t%.4g\t%.3f\t%.4g\t%.3f\n" % (l, tS[i], rel["spike-in"][i], tC[i], rel["CPM"][i]))
+
+    title = prefix.split("/")[-1]
+
+    # plot 1: log2FC distributions, spike-in vs CPM, per peak class
+    fig, ax = plt.subplots(figsize=(1.6 + 1.3 * len(groups), 4))
+    pos, vals, cols = [], [], []
+    for j, g in enumerate(groups):
+        m = np.ones(len(keys), bool) if g == "all" else (cls == g)
+        for k, name in enumerate(res):
+            pos.append(j * 3 + k)
+            vals.append(res[name][2][m])
+            cols.append("#b2182b" if name == "spike-in" else "#999999")
+    bp = ax.boxplot(vals, positions=pos, widths=0.8, showfliers=False, patch_artist=True)
+    for p, c in zip(bp["boxes"], cols):
+        p.set_facecolor(c)
+        p.set_alpha(0.8)
+    for med in bp["medians"]:
+        med.set_color("black")
+    ax.axhline(0, color="black", lw=0.8, ls="--")
+    ax.set_xticks([j * 3 + 0.5 for j in range(len(groups))])
+    ax.set_xticklabels(["%s\n(n=%d)" % (g, (np.ones(len(keys), bool) if g == "all" else (cls == g)).sum())
+                        for g in groups], fontsize=8)
+    ax.set_ylabel("log2 siMOF / siSCR (per peak)")
+    ax.set_title(title, fontsize=9)
+    ax.legend([bp["boxes"][0], bp["boxes"][1]], list(res), fontsize=8, frameon=False)
+    fig.tight_layout()
+    fig.savefig(prefix + ".log2fc.png", dpi=200)
+    plt.close(fig)
+
+    # plot 2: per-replicate total signal in peaks, relative to siSCR
+    fig, axes = plt.subplots(1, 2, figsize=(6, 3.5), sharey=True)
+    for ax, name in zip(axes, res):
+        r = rel[name]
+        for x, idx, c in ((0, scr, "#2171b5"), (1, mof, "#cb181d")):
+            ax.bar(x, r[idx].mean(), color=c, alpha=0.3, width=0.6)
+            ax.scatter([x + d for d in np.linspace(-0.12, 0.12, len(idx))], r[idx], color=c, zorder=3)
+            for d, i in zip(np.linspace(-0.12, 0.12, len(idx)), idx):
+                ax.annotate(labels[i].split("_")[-1], (x + d, r[i]), fontsize=6, xytext=(3, 0), textcoords="offset points")
+        ax.set_xticks([0, 1])
+        ax.set_xticklabels(["siSCR", "siMOF"])
+        ax.set_title(name, fontsize=9)
+        ax.axhline(1, color="black", lw=0.6, ls="--")
+    axes[0].set_ylabel("H4K16ac signal in peaks\n(relative to siSCR mean)")
+    fig.suptitle(title, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(prefix + ".replicates.png", dpi=200)
+    plt.close(fig)
+
+    # plot 3: per-peak siSCR vs siMOF, spike-in
+    a, b, _, eps = res["spike-in"]
+    fig, ax = plt.subplots(figsize=(4.2, 4))
+    x, y = np.log10(a + eps), np.log10(b + eps)
+    hb = ax.hexbin(x, y, gridsize=60, bins="log", cmap="viridis", mincnt=1)
+    lo, hi = min(x.min(), y.min()), max(x.max(), y.max())
+    ax.plot([lo, hi], [lo, hi], color="red", lw=0.8)
+    ax.set_xlabel("log10 siSCR (spike-in norm.)")
+    ax.set_ylabel("log10 siMOF (spike-in norm.)")
+    ax.set_title(title, fontsize=9)
+    fig.colorbar(hb, ax=ax, label="peaks (log)")
+    fig.tight_layout()
+    fig.savefig(prefix + ".scatter.png", dpi=200)
+    plt.close(fig)
+
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks}
+    if len(sys.argv) < 3 or sys.argv[1] not in cmds:
+        sys.exit(__doc__)
+    cmds[sys.argv[1]](*sys.argv[2:])

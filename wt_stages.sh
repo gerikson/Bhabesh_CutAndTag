@@ -127,6 +127,7 @@ if has_step 2; then
   } > tables/spikein_summary.tsv
   awk -F'\t' 'NR > 1 {print $1 "\t" $11}' tables/spikein_summary.tsv > tables/factors.used.txt
   column -t -s $'\t' tables/spikein_summary.tsv
+  python3 "$KD" reads tables/spikein_summary.tsv plots/reads_mouse_vs_dm6.png "WT H4K16ac: mouse vs Drosophila spike-in reads"
 fi
 
 # ---------------------------------------------------------------------------------------------

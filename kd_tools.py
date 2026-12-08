@@ -21,6 +21,10 @@
       Clustered sample correlation heatmap on the same log2 values as `pca`.
   kd_tools.py tonpz IN OUT.npz [PSEUDO=1] [KEEP=all]
       The same log2 values as `pca`, saved as a .npz for deepTools plotCorrelation.
+  kd_tools.py reads SUMMARY.tsv OUT.png [TITLE]
+      MultiQC-style stacked bars of mouse vs Drosophila (spike-in) reads per sample, counts and
+      percentages. SUMMARY = wt_stages.sh step 2 tables/spikein_summary.tsv (columns "Sample",
+      "Host reads", "Spike-in reads"; "Spike-in ratio" is shown if present).
 """
 import gzip
 import json
@@ -394,9 +398,68 @@ def cmd_tonpz(inp, out_npz, pseudo=1, keep="all"):
     print("%d of %d regions written to %s" % (m.shape[0], n0, out_npz))
 
 
+def cmd_reads(inp, out_png, title="Mouse vs Drosophila reads"):
+    import csv
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    with open(inp) as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    names = [r["Sample"] for r in rows]
+    host = np.array([float(r["Host reads"]) for r in rows])
+    spk = np.array([float(r["Spike-in reads"]) for r in rows])
+    ratio = []
+    for r in rows:
+        v = r.get("Spike-in ratio", "")
+        try:
+            ratio.append("1:%g" % round(1 / float(v), 2))
+        except (ValueError, ZeroDivisionError):
+            ratio.append("")
+    tot = host + spk
+    pct = 100 * spk / tot
+    C_HOST, C_SPK = "#7cb5ec", "#f7a35c"          # MultiQC default palette
+    y = np.arange(len(names))[::-1]                 # first sample on top
+    fig, axs = plt.subplots(1, 2, figsize=(12, 0.45 * len(names) + 1.8), sharey=True,
+                            gridspec_kw={"width_ratios": [1.15, 1]})
+    panels = [(host / 1e6, spk / 1e6, "Number of reads (millions)"),
+              (100 * host / tot, pct, "Percentage of reads")]
+    for ax, (a, b, xl) in zip(axs, panels):
+        ax.barh(y, a, color=C_HOST, height=0.7, label="Mouse (mm10)", edgecolor="white", linewidth=0.5)
+        ax.barh(y, b, left=a, color=C_SPK, height=0.7, label="Drosophila (dm6 spike-in)",
+                edgecolor="white", linewidth=0.5)
+        ax.set_xlabel(xl)
+        ax.grid(axis="x", color="#e6e6e6")
+        ax.set_axisbelow(True)
+        for sp in ("top", "right", "left"):
+            ax.spines[sp].set_visible(False)
+        ax.tick_params(axis="y", length=0)
+    axs[0].set_yticks(y)
+    axs[0].set_yticklabels(names)
+    for yi, h, k in zip(y, host, spk):
+        axs[0].text((h + k) / 1e6, yi, "  %.2f M / %.0fk" % (h / 1e6, k / 1e3), va="center", fontsize=8,
+                    color="#333333")
+    axs[0].set_xlim(0, tot.max() / 1e6 * 1.32)
+    axs[1].set_xlim(0, 100)
+    for yi, p, rt in zip(y, pct, ratio):
+        axs[1].text(99, yi, "dm6 %.1f%%%s" % (p, "  (" + rt + ")" if rt else ""), va="center", ha="right",
+                    fontsize=8, color="black")
+    h, l = axs[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0))
+    top = 1 - 0.75 / fig.get_figheight()
+    fig.suptitle(title, x=0.02, y=1 - 0.12 / fig.get_figheight(), ha="left", va="top", fontsize=13)
+    fig.text(0.02, 1 - 0.45 / fig.get_figheight(), "Left: mouse reads (M) / dm6 reads (thousands).  "
+             "Right: dm6 share and stated spike-in ratio (nuclei : cells).", fontsize=8, color="#666666",
+             ha="left", va="top")
+    fig.tight_layout(rect=(0, 0.6 / fig.get_figheight(), 1, top))
+    fig.savefig(out_png, dpi=200)
+    print("wrote", out_png)
+    for n, h_, k, p in zip(names, host, spk, pct):
+        print("%-28s mouse %10d  dm6 %8d  dm6 %5.1f%%" % (n, h_, k, p))
+
+
 if __name__ == "__main__":
     cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca, "corr": cmd_corr,
-            "tonpz": cmd_tonpz}
+            "tonpz": cmd_tonpz, "reads": cmd_reads}
     if len(sys.argv) < 3 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](*sys.argv[2:])

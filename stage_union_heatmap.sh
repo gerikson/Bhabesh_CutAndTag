@@ -8,6 +8,7 @@
 #   MAXREG=5000 bash stage_union_heatmap.sh     # thin the heatmap to 5,000 random peaks per set
 #                                               # (default 0: all peaks)
 #   NORMS=cpm bash stage_union_heatmap.sh       # only one normalization
+#   FORCE=1 bash stage_union_heatmap.sh         # recompute matrices (default: reuse, replot only)
 #
 # Profiles always use all peaks of each set; MAXREG only thins the heatmap rows.
 set -euo pipefail
@@ -61,9 +62,13 @@ for NORM in $NORMS; do
   o=${NORM}_stage_peaks_$TAG
   YL="H4K16ac ($NORM)"
 
-  # all peaks of each set
-  computeMatrix reference-point --referencePoint center -R "${BEDS[@]}" -S "${BWS[@]}" --samplesLabel "${LAB[@]}" \
-    -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "matrices/$o.mat.gz"
+  # all peaks of each set (reused if present; FORCE=1 to recompute)
+  if [[ ${FORCE:-0} == 1 || ! -s matrices/$o.mat.gz ]]; then
+    computeMatrix reference-point --referencePoint center -R "${BEDS[@]}" -S "${BWS[@]}" --samplesLabel "${LAB[@]}" \
+      -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "matrices/$o.mat.gz"
+  else
+    echo "   reusing matrices/$o.mat.gz"
+  fi
   hm=matrices/$o.mat.gz
   if [[ "${SHOW[*]}" != "${BEDS[*]}" ]]; then       # MAXREG > 0: thinned rows for the heatmap only
     hm=matrices/$o.show.mat.gz
@@ -75,7 +80,7 @@ for NORM in $NORMS; do
   z=$(python3 "$KD" zmax "$hm")
   plotHeatmap -m "$hm" -o "plots/$o.heatmap.png" --colorMap Reds --zMin 0 --zMax "$z" \
     --sortUsing mean --refPointLabel 0 --regionsLabel "${NAMES[@]}" \
-    --heatmapWidth 2.5 --heatmapHeight 18 --yAxisLabel "$YL" \
+    --heatmapWidth 2.5 --heatmapHeight 18 --yAxisLabel "$YL" --xAxisLabel "" \
     --plotTitle "WT H4K16ac ($NORM), $SETTXT"
 
   # profiles: one panel per peak set, one line per sample

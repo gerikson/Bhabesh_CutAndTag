@@ -221,7 +221,7 @@ if has_step 5; then
       z=$(python3 "$KD" zmax "matrices/$o.mat.gz")
       plotHeatmap -m "matrices/$o.mat.gz" -o "plots/$o.heatmap.png" --colorMap Reds --zMin 0 --zMax "$z" \
         --sortUsing mean --refPointLabel "$RP" --regionsLabel "$RL" --legendLocation none \
-        --heatmapWidth 3 --heatmapHeight 15 --yAxisLabel "$YL" --plotTitle "WT H4K16ac, $TT"
+        --heatmapWidth 3 --heatmapHeight 15 --yAxisLabel "$YL" --xAxisLabel "" --plotTitle "WT H4K16ac, $TT"
       for f in "" .flank; do
         plotProfile -m "matrices/$o$f.mat.gz" -o "plots/$o$f.profile.png" --perGroup --colors "${COL[@]}" \
           --refPointLabel "$RP" --regionsLabel "$RL" --yAxisLabel "$YL${f:+ minus flank}" --plotTitle "WT H4K16ac, $TT"
@@ -234,7 +234,7 @@ if has_step 5; then
         z=$(python3 "$KD" zmax "matrices/$o.mean.mat.gz")
         plotHeatmap -m "matrices/$o.mean.mat.gz" -o "plots/$o.mean.heatmap.png" --colorMap Reds --zMin 0 --zMax "$z" \
           --sortUsing mean --refPointLabel "$RP" --regionsLabel "$RL" --legendLocation none \
-          --heatmapWidth 3 --heatmapHeight 15 --yAxisLabel "$YL" --plotTitle "WT H4K16ac, $TT"
+          --heatmapWidth 3 --heatmapHeight 15 --yAxisLabel "$YL" --xAxisLabel "" --plotTitle "WT H4K16ac, $TT"
         for f in "" .flank; do
           plotProfile -m "matrices/$o.mean$f.mat.gz" -o "plots/$o.mean$f.profile.png" --perGroup --colors "${STAGE_COL[@]}" \
             --refPointLabel "$RP" --regionsLabel "$RL" --yAxisLabel "$YL${f:+ minus flank}" --plotTitle "WT H4K16ac, $TT"

@@ -21,3 +21,9 @@ PARSE_ONLY=1 bash wt_stages.sh    # print the sample table and spike-in amounts,
 
 Steps: 1 link inputs, 2 spike-in factors, 3 bigwigs, 4 peak sets, 5 heatmaps/profiles, 6 correlation/PCA
 (spike-in and CPM).
+
+## stage_union_heatmap.sh
+
+All 8 samples over one peak set per stage (default: peaks in all replicates of the stage),
+CPM and spike-in. Heatmap shows up to 5,000 random peaks per set (`MAXREG`); profiles use all peaks.
+`MINREPS=1` gives the per-stage union instead.

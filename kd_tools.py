@@ -19,6 +19,8 @@
       every sample. NTOP=0: all regions.
   kd_tools.py corr IN OUT.png OUT.tsv [TITLE] [METHOD=pearson] [PSEUDO=1] [KEEP=all]
       Clustered sample correlation heatmap on the same log2 values as `pca`.
+  kd_tools.py tonpz IN OUT.npz [PSEUDO=1] [KEEP=all]
+      The same log2 values as `pca`, saved as a .npz for deepTools plotCorrelation.
 """
 import gzip
 import json
@@ -379,8 +381,22 @@ def cmd_corr(inp, out_png, out_tsv, title="Correlation", method="pearson", pseud
     print("%s correlation on %d of %d regions" % (method, m.shape[0], n0))
 
 
+def cmd_tonpz(inp, out_npz, pseudo=1, keep="all"):
+    """Same values as `pca` (log2(x + PSEUDO), regions filtered by KEEP) written as a
+    multiBigwigSummary-style .npz, so deepTools plotCorrelation can draw it."""
+    m, labels = read_signal(inp)
+    m = m[np.all(np.isfinite(m), axis=1)]
+    n0 = m.shape[0]
+    m = m[np.all(m > 0, axis=1)] if keep == "all" else m[m.sum(axis=1) > 0]
+    m = np.log2(m + float(pseudo))
+    with open(out_npz, "wb") as fh:          # file handle: np.savez would otherwise append .npz
+        np.savez_compressed(fh, matrix=m, labels=np.array(labels))
+    print("%d of %d regions written to %s" % (m.shape[0], n0, out_npz))
+
+
 if __name__ == "__main__":
-    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca, "corr": cmd_corr}
+    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca, "corr": cmd_corr,
+            "tonpz": cmd_tonpz}
     if len(sys.argv) < 3 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](*sys.argv[2:])

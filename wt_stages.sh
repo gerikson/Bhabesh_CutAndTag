@@ -284,11 +284,14 @@ if has_step 6; then
   python3 "$KD" pca "$tab" plots/pca_union_peaks_cpm$ks.png tables/pca_union_peaks_cpm$ks.tsv \
     "PCA, combined stage peaks (cpm, log2 RPM+1, signal in $keep)" "${PCA_PEAK_NTOP:-0}" \
     "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")" 1 "$keep"
-  # correlation on the same values
+  # correlation on the same values, drawn by deepTools plotCorrelation (same look as the 5 kb one)
+  pnpz=tables/union_stages_cpm_log2$ks.npz
+  python3 "$KD" tonpz "$tab" "$pnpz" 1 "$keep"
   for meth in pearson spearman; do
-    python3 "$KD" corr "$tab" plots/correlation_${meth}_union_peaks_cpm$ks.png \
-      tables/correlation_${meth}_union_peaks_cpm$ks.tsv \
-      "Combined stage peaks (cpm, log2 RPM+1, signal in $keep)" "$meth" 1 "$keep"
+    plotCorrelation -in "$pnpz" -c "$meth" -p heatmap --plotNumbers --colorMap viridis \
+      --plotTitle "$meth, combined stage peaks (log2 RPM+1, signal in $keep)" \
+      -o plots/correlation_${meth}_union_peaks_cpm$ks.png \
+      --outFileCorMatrix tables/correlation_${meth}_union_peaks_cpm$ks.tsv
   done
 fi
 

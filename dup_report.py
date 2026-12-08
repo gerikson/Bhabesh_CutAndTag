@@ -5,7 +5,10 @@ Reads every Sambamba/<sample>.markdup.txt (sambamba flagstat of the duplicate-MA
 before snakePipes removed duplicates with samtools view -F 1024) and, if a sample has no flagstat
 file, falls back to the sambamba markdup log ("found N duplicates").
 
-  python3 dup_report.py [SAMBAMBA_DIR ...] [--out PREFIX] [--include REGEX] [--exclude REGEX]
+  python3 dup_report.py [SAMBAMBA_DIR ...] [--out PREFIX] [--include REGEX] [--exclude REGEX] [--wt]
+
+--wt: only the 8 WT samples of wt_stages.sh (2-cell Rep1/3, siSCR Morula Rep1/3/4, Blastocyst
+4093 Rep1-3), labelled 2C_R1 ... BL_R3 and grouped by stage; default --out .../duplication_WT.
 
 Defaults: the three WT analysis folders (2-cell, Morula 4099, Blastocyst 4093) and
 --out <project>/wt_stages/plots/duplication. Writes PREFIX.tsv, PREFIX.png (counts + %),
@@ -26,6 +29,12 @@ DEFAULT_DIRS = [
     "/data/akhtar/sequencing_data12/20261020_AV261103_2610515628_lanes_1_2/Analysis_4093_Tripathy_Akhtar/"
     "CUTandTag-seq_mm10_spike_dm6/Sambamba",
 ]
+# the 8 WT samples of wt_stages.sh: snakePipes name -> (label, stage), in plot order
+WT = [("2-cell_H4K16ac_Rep1", "2C_R1", "2-cell"), ("2-cell_H4K16ac_Rep3", "2C_R3", "2-cell"),
+      ("siSCR_Morula_H4K16ac_Rep1", "MO_R1", "Morula"), ("siSCR_Morula_H4K16ac_Rep3", "MO_R3", "Morula"),
+      ("siSCR_Morula_H4K16ac_Rep4", "MO_R4", "Morula"),
+      ("Blastocyst_H4K16ac_Rep1", "BL_R1", "Blastocyst"), ("Blastocyst_H4K16ac_Rep2", "BL_R2", "Blastocyst"),
+      ("Blastocyst_H4K16ac_Rep3", "BL_R3", "Blastocyst")]
 # MultiQC palette (Picard MarkDuplicates-like categories)
 C_UNIQ, C_DUP, C_UNMAP = "#7cb5ec", "#f7a35c", "#c6c6c6"
 
@@ -152,15 +161,17 @@ def plot(rows, out):
         deco(ax)
     axs[0].set_yticks(y)
     axs[0].set_yticklabels(names, fontsize=8)
-    axs[0].set_xlim(0, tot.max() / 1e6 * 1.25)
+    axs[0].set_xlim(0, tot.max() / 1e6 * 1.38)
     axs[1].set_xlim(0, 100)
-    for yi, t, r in zip(y, tot, rate):
-        axs[0].text(t / 1e6, yi, "  %.1f M, %.0f%% dup" % (t / 1e6, r), va="center", fontsize=7, color="#333333")
+    for yi, t, r, u in zip(y, tot, rate, uniq):
+        axs[0].text(t / 1e6, yi, "  %.1f M, %.0f%% dup, %.1f M unique" % (t / 1e6, r, u / 1e6), va="center",
+                    fontsize=7, color="#333333")
     for b in [0] + bounds:
         axs[1].text(100, y[b] + 0.45, rows[b]["group"] + " ", ha="right", va="bottom", fontsize=7, color="#555555")
     h, l = axs[0].get_legend_handles_labels()
     fig.legend(h, l, loc="lower center", ncol=3, frameon=False)
-    fig.suptitle("Sambamba markdup: unique vs duplicate reads (before duplicate removal)", x=0.02, ha="left",
+    fig.suptitle(("WT H4K16ac: " if all(r.get("orig") for r in rows) else "") +
+                 "Sambamba markdup: unique vs duplicate reads (before duplicate removal)", x=0.02, ha="left",
                  y=1 - 0.12 / H, va="top", fontsize=13)
     fig.text(0.02, 1 - 0.45 / H, "Mouse + dm6 spike-in reads together (marked before the host/spike-in split). "
              "Duplication rate = duplicates / mapped.", fontsize=8, color="#666666", va="top")
@@ -190,12 +201,27 @@ def plot(rows, out):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dirs", nargs="*", default=DEFAULT_DIRS)
-    ap.add_argument("--out", default=PROJ + "/wt_stages/plots/duplication")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--wt", action="store_true", help="only the 8 WT samples, short labels, grouped by stage")
     ap.add_argument("--include", default="", help="regex: keep only matching samples (e.g. 'H4K16ac')")
     ap.add_argument("--exclude", default="", help="regex: drop matching samples (e.g. 'IgG|siMOF')")
     a = ap.parse_args()
 
     rows = collect(a.dirs)
+    if a.out is None:
+        a.out = PROJ + "/wt_stages/plots/duplication" + ("_WT" if a.wt else "")
+    if a.wt:
+        by = {}
+        for r in rows:          # Blastocyst_H4K16ac_RepN only from 4093 (4099 has siSCR_/siMOF_ Blastocysts)
+            by.setdefault(r["sample"], r)
+        sel = []
+        for name, lab, st in WT:
+            if name not in by:
+                print("WARNING: WT sample not found: " + name, file=sys.stderr)
+                continue
+            r = dict(by[name]); r["orig"] = name; r["sample"] = lab; r["group"] = st
+            sel.append(r)
+        rows = sel
     if a.include:
         rows = [r for r in rows if re.search(a.include, r["sample"])]
     if a.exclude:

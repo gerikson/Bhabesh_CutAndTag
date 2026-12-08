@@ -5,8 +5,8 @@
 #
 #   bash stage_union_heatmap.sh                 # peaks in ALL replicates of a stage (intersection)
 #   MINREPS=1 bash stage_union_heatmap.sh       # peaks in >= 1 replicate (union); 2 = >= 2 replicates
-#   MAXREG=0 bash stage_union_heatmap.sh        # show every peak in the heatmap (default: up to
-#                                               # 5,000 random peaks per set so blocks are comparable)
+#   MAXREG=5000 bash stage_union_heatmap.sh     # thin the heatmap to 5,000 random peaks per set
+#                                               # (default 0: all peaks)
 #   NORMS=cpm bash stage_union_heatmap.sh       # only one normalization
 #
 # Profiles always use all peaks of each set; MAXREG only thins the heatmap rows.
@@ -16,7 +16,7 @@ PROJ=/data/akhtar/group6/erikson_for_babesh/20261119_project4099_4100_4115_CaT_c
 OUT=${OUT:-$PROJ/wt_stages}
 NORMS=${NORMS:-"cpm spikein"}
 MINREPS=${MINREPS:-all}
-MAXREG=${MAXREG:-5000}
+MAXREG=${MAXREG:-0}
 THREADS=${THREADS:-16}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 KD=$HERE/kd_tools.py
@@ -61,19 +61,24 @@ for NORM in $NORMS; do
   o=${NORM}_stage_peaks_$TAG
   YL="H4K16ac ($NORM)"
 
-  # heatmap (thinned rows), one colour scale for all 8 samples
-  computeMatrix reference-point --referencePoint center -R "${SHOW[@]}" -S "${BWS[@]}" --samplesLabel "${LAB[@]}" \
-    -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "matrices/$o.show.mat.gz"
-  z=$(python3 "$KD" zmax "matrices/$o.show.mat.gz")
-  plotHeatmap -m "matrices/$o.show.mat.gz" -o "plots/$o.heatmap.png" --colorMap Reds --zMin 0 --zMax "$z" \
-    --whatToShow "heatmap and colorbar" --sortUsing mean --sortRegions descend \
-    --refPointLabel 0 --xAxisLabel "" --regionsLabel "${NAMES[@]}" \
-    --heatmapWidth 1.8 --heatmapHeight 10 \
-    --plotTitle "WT H4K16ac ($NORM), $SETTXT" --legendLocation none
-
-  # profiles from all peaks: one panel per peak set, one line per sample
+  # all peaks of each set
   computeMatrix reference-point --referencePoint center -R "${BEDS[@]}" -S "${BWS[@]}" --samplesLabel "${LAB[@]}" \
     -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "matrices/$o.mat.gz"
+  hm=matrices/$o.mat.gz
+  if [[ "${SHOW[*]}" != "${BEDS[*]}" ]]; then       # MAXREG > 0: thinned rows for the heatmap only
+    hm=matrices/$o.show.mat.gz
+    computeMatrix reference-point --referencePoint center -R "${SHOW[@]}" -S "${BWS[@]}" --samplesLabel "${LAB[@]}" \
+      -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "$hm"
+  fi
+
+  # standard deepTools heatmap (profiles on top), one colour scale for all 8 samples
+  z=$(python3 "$KD" zmax "$hm")
+  plotHeatmap -m "$hm" -o "plots/$o.heatmap.png" --colorMap Reds --zMin 0 --zMax "$z" \
+    --sortUsing mean --refPointLabel 0 --regionsLabel "${NAMES[@]}" \
+    --heatmapWidth 2.5 --heatmapHeight 18 --yAxisLabel "$YL" \
+    --plotTitle "WT H4K16ac ($NORM), $SETTXT"
+
+  # profiles: one panel per peak set, one line per sample
   plotProfile -m "matrices/$o.mat.gz" -o "plots/$o.profile.png" --perGroup --colors "${LCOL[@]}" \
     --refPointLabel 0 --regionsLabel "${NAMES[@]}" --yAxisLabel "$YL" \
     --plotTitle "" --legendLocation upper-right --plotWidth 7 --plotHeight 5

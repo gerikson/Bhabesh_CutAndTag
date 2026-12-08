@@ -249,14 +249,15 @@ if has_step 6; then
   echo "== 6. Correlation and PCA"
   # spike-in (original names) and CPM; PCA on spike-in tracks is dominated by the global level,
   # CPM shows differences in where the signal sits
+  # PCA: one colour per stage, one marker shape per replicate within the stage
+  SHAPES=(o s '^' D v)
   COL6=(); MRK=(); declare -i k2=0 km=0 kb=0
   for ((i = 0; i < N; i++)); do
     case ${STG[i]} in
-      2cell)      COL6+=("${REP_COL_2cell[k2]}"); k2+=1 ;;
-      Morula)     COL6+=("${REP_COL_Morula[km]}"); km+=1 ;;
-      Blastocyst) COL6+=("${REP_COL_Blastocyst[kb]}"); kb+=1 ;;
+      2cell)      COL6+=("${STAGE_COL[0]}"); MRK+=("${SHAPES[k2]}"); k2+=1 ;;
+      Morula)     COL6+=("${STAGE_COL[1]}"); MRK+=("${SHAPES[km]}"); km+=1 ;;
+      Blastocyst) COL6+=("${STAGE_COL[2]}"); MRK+=("${SHAPES[kb]}"); kb+=1 ;;
     esac
-    MRK+=(o)
   done
   for norm in spikein cpm; do
     sfx=$([[ $norm == spikein ]] && echo "" || echo "_cpm")
@@ -265,7 +266,8 @@ if has_step 6; then
     [[ -s $npz ]] || multiBigwigSummary bins -b "${BWS[@]}" -l "${LAB[@]}" --binSize 5000 -bl "$BLACKLIST" -o "$npz" -p "$THREADS"
     plotCorrelation -in "$npz" -c spearman -p heatmap --skipZeros --removeOutliers --plotNumbers \
       --colorMap viridis -o plots/correlation_spearman_5kb$sfx.png --outFileCorMatrix tables/correlation_spearman_5kb$sfx.tsv
-    plotPCA -in "$npz" --log2 --colors "${COL6[@]}" --markers "${MRK[@]}" \
+    # --transpose: samples are the points, scree plot shows eigenvalues + cumulative variance
+    plotPCA -in "$npz" --transpose --log2 --colors "${COL6[@]}" --markers "${MRK[@]}" \
       --plotTitle "PCA, 5 kb bins ($norm)" -o plots/pca_5kb$sfx.png --outFileNameData tables/pca_5kb$sfx.tsv
   done
 fi

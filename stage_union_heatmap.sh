@@ -24,7 +24,7 @@ KD=$HERE/kd_tools.py
 LAB=(2C_R1 2C_R3 MO_R1 MO_R3 MO_R4 BL_R1 BL_R2 BL_R3)
 LCOL=("#74c476" "#238b45" "#6baed6" "#2171b5" "#08306b" "#fdae6b" "#e6550d" "#7f2704")
 STAGES=(2cell Morula Blastocyst)
-SNAME=(2-cell Morula Blastocyst)
+SNAME=(2cell Morula Blastocyst)
 NREP=(2 3 3)
 
 cd "$OUT"
@@ -48,8 +48,7 @@ for k in "${!STAGES[@]}"; do
   fi
   BEDS+=("$b"); SHOW+=("$s")
   ns=$(wc -l < "$s")
-  if (( ns < n )); then NAMES+=("${SNAME[k]} $(printf "%'d" "$ns")/$(printf "%'d" "$n")")
-  else NAMES+=("${SNAME[k]} $(printf "%'d" "$n")"); fi
+  NAMES+=("${SNAME[k]}")
   echo "${SNAME[k]}: $n peaks (in >= $m of ${NREP[k]} replicates), $ns shown in heatmap"
 done
 SETTXT=$([[ $MINREPS == all ]] && echo "peaks in all replicates of each stage" || echo "peaks in >= $MINREPS replicate(s)")
@@ -77,6 +76,6 @@ for NORM in $NORMS; do
     -a 3000 -b 3000 --binSize 50 --missingDataAsZero --skipZeros -p "$THREADS" -o "matrices/$o.mat.gz"
   plotProfile -m "matrices/$o.mat.gz" -o "plots/$o.profile.png" --perGroup --colors "${LCOL[@]}" \
     --refPointLabel 0 --regionsLabel "${NAMES[@]}" --yAxisLabel "$YL" \
-    --plotTitle "WT H4K16ac ($NORM), $SETTXT" --legendLocation upper-right --plotWidth 7 --plotHeight 5
+    --plotTitle "" --legendLocation upper-right --plotWidth 7 --plotHeight 5
   echo "== $NORM: plots/$o.heatmap.png, plots/$o.profile.png"
 done

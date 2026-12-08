@@ -266,9 +266,10 @@ if has_step 6; then
     [[ -s $npz ]] || multiBigwigSummary bins -b "${BWS[@]}" -l "${LAB[@]}" --binSize 5000 -bl "$BLACKLIST" -o "$npz" -p "$THREADS"
     plotCorrelation -in "$npz" -c spearman -p heatmap --skipZeros --removeOutliers --plotNumbers \
       --colorMap viridis -o plots/correlation_spearman_5kb$sfx.png --outFileCorMatrix tables/correlation_spearman_5kb$sfx.tsv
-    # --transpose: samples are the points, scree plot shows eigenvalues + cumulative variance
-    plotPCA -in "$npz" --transpose --log2 --colors "${COL6[@]}" --markers "${MRK[@]}" \
-      --plotTitle "PCA, 5 kb bins ($norm)" -o plots/pca_5kb$sfx.png --outFileNameData tables/pca_5kb$sfx.tsv
+    # samples as points, scree = eigenvalues + cumulative variance (plotPCA --transpose layout;
+    # done in kd_tools.py because the env's plotPCA has no --transpose). NTOP most variable bins.
+    python3 "$KD" pca "$npz" plots/pca_5kb$sfx.png tables/pca_5kb$sfx.tsv "PCA, 5 kb bins ($norm)" \
+      "${PCA_NTOP:-1000}" "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")"
   done
 fi
 

@@ -12,6 +12,9 @@
       split peaks into promoter (<=1 kb from a TSS), proximal (1-5 kb) and distal (>5 kb).
       Writes OUTPREFIX.per_peak.tsv, .summary.tsv, .replicates.tsv and .log2fc.png,
       .replicates.png, .scatter.png
+  kd_tools.py pca IN.npz OUT.png OUT.tsv [TITLE] [NTOP=1000] [COLORS] [MARKERS]
+      multiBigwigSummary .npz -> PCA with samples as points (like plotPCA --transpose).
+      COLORS / MARKERS: comma-separated, one per sample.
 """
 import gzip
 import json
@@ -234,8 +237,69 @@ def cmd_peaks(spike, cpm, prefix, annot=None):
     print("\n".join(lines))
 
 
+# ---------- PCA of samples (like plotPCA --transpose) ----------
+def cmd_pca(npz, out_png, out_tsv, title="PCA", ntop=1000, colors="", markers=""):
+    """Samples as points. log2(x + 0.01), keep the NTOP most variable bins (0 = all),
+    centre each bin across samples, SVD. Top: PC1 vs PC2; bottom: eigenvalues + cumulative."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    d = np.load(npz, allow_pickle=True)
+    m = np.asarray(d["matrix"], dtype=float)
+    labels = [str(x) for x in d["labels"]]
+    m = m[np.all(np.isfinite(m), axis=1)]
+    m = m[m.sum(axis=1) > 0]
+    m = np.log2(m + 0.01)
+    ntop = int(ntop)
+    if 0 < ntop < m.shape[0]:
+        m = m[np.argsort(m.var(axis=1))[::-1][:ntop]]
+    x = (m - m.mean(axis=1, keepdims=True)).T              # samples x bins
+    u, s, _ = np.linalg.svd(x, full_matrices=False)
+    pcs = u * s
+    eig = s ** 2 / (x.shape[0] - 1)
+    frac = eig / eig.sum()
+    n = len(labels)
+    cols = colors.split(",") if colors else ["C%d" % (i % 10) for i in range(n)]
+    mrks = markers.split(",") if markers else ["o"] * n
+
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(9, 10))
+    for i, lab in enumerate(labels):
+        ax.scatter(pcs[i, 0], pcs[i, 1], c=cols[i], marker=mrks[i], s=90, label=lab,
+                   edgecolors="black", linewidths=0.4)
+    ax.axhline(0, ls=":", c="k", lw=1)
+    ax.axvline(0, ls=":", c="k", lw=1)
+    ax.set_xlabel("PC1 (%.1f%% of var. explained)" % (100 * frac[0]))
+    ax.set_ylabel("PC2 (%.1f%% of var. explained)" % (100 * frac[1]))
+    ax.set_title(title)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=True, fontsize=9)
+
+    k = np.arange(1, len(eig) + 1)
+    ax2.bar(k, eig, color="#1f77b4")
+    ax2.set_xlabel("Principal Component")
+    ax2.set_ylabel("Eigenvalue")
+    ax2.set_xticks(k)
+    ax2.set_title("Scree plot")
+    ax3 = ax2.twinx()
+    ax3.plot(k, np.cumsum(frac), "o-", c="red", mfc="white", mec="black")
+    ax3.axhline(1, ls=":", c="k", lw=1)
+    ax3.set_ylim(0, 1.05)
+    ax3.set_ylabel("Cumulative variability")
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    with open(out_tsv, "w") as fh:
+        fh.write("Sample\t" + "\t".join("PC%d" % (i + 1) for i in range(len(eig))) + "\n")
+        for i, lab in enumerate(labels):
+            fh.write(lab + "\t" + "\t".join(fmt(v) for v in pcs[i]) + "\n")
+        fh.write("Eigenvalue\t" + "\t".join(fmt(v) for v in eig) + "\n")
+        fh.write("Fraction\t" + "\t".join(fmt(v) for v in frac) + "\n")
+    print("PCA on %d bins; PC1 %.1f%%, PC2 %.1f%%" % (m.shape[0], 100 * frac[0], 100 * frac[1]))
+
+
 if __name__ == "__main__":
-    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks}
+    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca}
     if len(sys.argv) < 3 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](*sys.argv[2:])

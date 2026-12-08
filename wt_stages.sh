@@ -271,6 +271,17 @@ if has_step 6; then
     python3 "$KD" pca "$npz" plots/pca_5kb$sfx.png tables/pca_5kb$sfx.tsv "PCA, 5 kb bins ($norm)" \
       "${PCA_NTOP:-1000}" "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")"
   done
+
+  # PCA on the combined stage peaks (CPM): genome-wide 5 kb bins are dominated by empty bins in the
+  # shallow libraries (PC1 follows depth). Here: union_stages peaks, only peaks with signal in every
+  # sample, ~reads per million per peak, log2(x + 1), all peaks.
+  BWS=(); for ((i = 0; i < N; i++)); do BWS+=("bw_cpm/${LAB[i]}.bw"); done
+  tab=tables/union_stages_cpm.tab
+  [[ -s $tab ]] || multiBigwigSummary BED-file -b "${BWS[@]}" -l "${LAB[@]}" --BED peaksets/union_stages.bed \
+    -o tables/union_stages_cpm.npz --outRawCounts "$tab" -p "$THREADS"
+  python3 "$KD" pca "$tab" plots/pca_union_peaks_cpm.png tables/pca_union_peaks_cpm.tsv \
+    "PCA, combined stage peaks (cpm, log2 RPM+1)" "${PCA_PEAK_NTOP:-0}" \
+    "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")" 1 all
 fi
 
 echo "Done. Tables: $OUT/tables  Plots: $OUT/plots"

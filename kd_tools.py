@@ -12,9 +12,11 @@
       split peaks into promoter (<=1 kb from a TSS), proximal (1-5 kb) and distal (>5 kb).
       Writes OUTPREFIX.per_peak.tsv, .summary.tsv, .replicates.tsv and .log2fc.png,
       .replicates.png, .scatter.png
-  kd_tools.py pca IN.npz OUT.png OUT.tsv [TITLE] [NTOP=1000] [COLORS] [MARKERS]
-      multiBigwigSummary .npz -> PCA with samples as points (like plotPCA --transpose).
-      COLORS / MARKERS: comma-separated, one per sample.
+  kd_tools.py pca IN OUT.png OUT.tsv [TITLE] [NTOP=1000] [COLORS] [MARKERS] [PSEUDO=0.01] [KEEP=any]
+      PCA with samples as points (like plotPCA --transpose). IN = multiBigwigSummary .npz (bins),
+      or a BED-file --outRawCounts .tab from CPM bigwigs (converted to ~reads per million per region).
+      COLORS / MARKERS: comma-separated, one per sample. KEEP=all: only regions with signal in
+      every sample. NTOP=0: all regions.
 """
 import gzip
 import json
@@ -238,19 +240,41 @@ def cmd_peaks(spike, cpm, prefix, annot=None):
 
 
 # ---------- PCA of samples (like plotPCA --transpose) ----------
-def cmd_pca(npz, out_png, out_tsv, title="PCA", ntop=1000, colors="", markers=""):
-    """Samples as points. log2(x + 0.01), keep the NTOP most variable bins (0 = all),
-    centre each bin across samples, SVD. Top: PC1 vs PC2; bottom: eigenvalues + cumulative."""
+FRAG = 250.0  # approx. CUT&Tag fragment length, to turn summed CPM coverage into reads per million
+
+
+def read_signal(path):
+    """.npz (multiBigwigSummary) -> mean signal per bin.
+    .tab (multiBigwigSummary BED-file --outRawCounts on CPM bigwigs) -> mean CPM coverage x
+    region length / FRAG, i.e. ~reads per million in the region."""
+    if path.endswith(".npz"):
+        d = np.load(path, allow_pickle=True)
+        return np.asarray(d["matrix"], dtype=float), [str(x) for x in d["labels"]]
+    with open(path) as fh:
+        head = fh.readline().rstrip("\n").split("\t")
+    labels = [h.strip("'\"#") for h in head[3:]]
+    t = np.genfromtxt(path, delimiter="\t", skip_header=1, usecols=range(1, len(head)))
+    t = np.atleast_2d(t)
+    length = (t[:, 1] - t[:, 0])[:, None]
+    return t[:, 2:] * length / FRAG, labels
+
+
+def cmd_pca(inp, out_png, out_tsv, title="PCA", ntop=1000, colors="", markers="",
+            pseudo=0.01, keep="any"):
+    """Samples as points. log2(x + PSEUDO), keep the NTOP most variable regions (0 = all),
+    centre each region across samples, SVD. KEEP=any: drop regions that are 0 in all samples;
+    KEEP=all: keep only regions with signal in every sample.
+    Top: PC1 vs PC2; bottom: eigenvalues + cumulative."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    d = np.load(npz, allow_pickle=True)
-    m = np.asarray(d["matrix"], dtype=float)
-    labels = [str(x) for x in d["labels"]]
+    m, labels = read_signal(inp)
     m = m[np.all(np.isfinite(m), axis=1)]
-    m = m[m.sum(axis=1) > 0]
-    m = np.log2(m + 0.01)
+    n0 = m.shape[0]
+    m = m[np.all(m > 0, axis=1)] if keep == "all" else m[m.sum(axis=1) > 0]
+    print("%d of %d regions kept (signal in %s sample(s))" % (m.shape[0], n0, keep))
+    m = np.log2(m + float(pseudo))
     ntop = int(ntop)
     if 0 < ntop < m.shape[0]:
         m = m[np.argsort(m.var(axis=1))[::-1][:ntop]]

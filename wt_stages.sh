@@ -279,9 +279,17 @@ if has_step 6; then
   tab=tables/union_stages_cpm.tab
   [[ -s $tab ]] || multiBigwigSummary BED-file -b "${BWS[@]}" -l "${LAB[@]}" --BED peaksets/union_stages.bed \
     -o tables/union_stages_cpm.npz --outRawCounts "$tab" -p "$THREADS"
-  python3 "$KD" pca "$tab" plots/pca_union_peaks_cpm.png tables/pca_union_peaks_cpm.tsv \
-    "PCA, combined stage peaks (cpm, log2 RPM+1)" "${PCA_PEAK_NTOP:-0}" \
-    "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")" 1 all
+  # PCA_PEAK_KEEP=all (default): only peaks with signal in every sample; any: all peaks with signal
+  keep=${PCA_PEAK_KEEP:-all}; ks=$([[ $keep == all ]] && echo "" || echo "_any")
+  python3 "$KD" pca "$tab" plots/pca_union_peaks_cpm$ks.png tables/pca_union_peaks_cpm$ks.tsv \
+    "PCA, combined stage peaks (cpm, log2 RPM+1, signal in $keep)" "${PCA_PEAK_NTOP:-0}" \
+    "$(IFS=,; echo "${COL6[*]}")" "$(IFS=,; echo "${MRK[*]}")" 1 "$keep"
+  # correlation on the same values
+  for meth in pearson spearman; do
+    python3 "$KD" corr "$tab" plots/correlation_${meth}_union_peaks_cpm$ks.png \
+      tables/correlation_${meth}_union_peaks_cpm$ks.tsv \
+      "Combined stage peaks (cpm, log2 RPM+1, signal in $keep)" "$meth" 1 "$keep"
+  done
 fi
 
 echo "Done. Tables: $OUT/tables  Plots: $OUT/plots"

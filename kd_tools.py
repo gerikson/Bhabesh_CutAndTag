@@ -17,6 +17,8 @@
       or a BED-file --outRawCounts .tab from CPM bigwigs (converted to ~reads per million per region).
       COLORS / MARKERS: comma-separated, one per sample. KEEP=all: only regions with signal in
       every sample. NTOP=0: all regions.
+  kd_tools.py corr IN OUT.png OUT.tsv [TITLE] [METHOD=pearson] [PSEUDO=1] [KEEP=all]
+      Clustered sample correlation heatmap on the same log2 values as `pca`.
 """
 import gzip
 import json
@@ -322,8 +324,63 @@ def cmd_pca(inp, out_png, out_tsv, title="PCA", ntop=1000, colors="", markers=""
     print("PCA on %d bins; PC1 %.1f%%, PC2 %.1f%%" % (m.shape[0], 100 * frac[0], 100 * frac[1]))
 
 
+def cmd_corr(inp, out_png, out_tsv, title="Correlation", method="pearson", pseudo=1, keep="all"):
+    """Sample-sample correlation on the same values as `pca`: log2(x + PSEUDO), regions filtered
+    by KEEP (any / all). METHOD: pearson (on the log values) or spearman. Clustered heatmap."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    m, labels = read_signal(inp)
+    m = m[np.all(np.isfinite(m), axis=1)]
+    n0 = m.shape[0]
+    m = m[np.all(m > 0, axis=1)] if keep == "all" else m[m.sum(axis=1) > 0]
+    m = np.log2(m + float(pseudo))
+    if method == "spearman":
+        m = np.argsort(np.argsort(m, axis=0), axis=0).astype(float)
+    c = np.corrcoef(m.T)
+    n = len(labels)
+
+    order = list(range(n))
+    fig = plt.figure(figsize=(9, 7.5))
+    try:
+        from scipy.cluster.hierarchy import dendrogram, linkage
+        from scipy.spatial.distance import squareform
+        z = linkage(squareform(1 - c, checks=False), "average")
+        axd = fig.add_axes([0.02, 0.1, 0.13, 0.75])
+        dn = dendrogram(z, orientation="left", no_labels=True, color_threshold=0,
+                        link_color_func=lambda k: "darkred", ax=axd)
+        axd.axis("off")
+        order = dn["leaves"][::-1]          # top-to-bottom, matching the heatmap rows
+    except ImportError:
+        pass
+    c2 = c[np.ix_(order, order)]
+    lab2 = [labels[i] for i in order]
+    ax = fig.add_axes([0.16, 0.1, 0.62, 0.75])
+    lo = max(0.0, np.floor(c2[~np.eye(n, dtype=bool)].min() * 10) / 10)
+    im = ax.imshow(c2, cmap="viridis", vmin=lo, vmax=1, aspect="auto")
+    for i in range(n):
+        for j in range(n):
+            ax.text(j, i, "%.2f" % c2[i, j], ha="center", va="center", fontsize=9,
+                    color="black" if c2[i, j] > lo + 0.6 * (1 - lo) else "white")
+    ax.set_xticks(range(n)); ax.set_xticklabels(lab2, rotation=45, ha="right")
+    ax.set_yticks(range(n)); ax.set_yticklabels(lab2)
+    ax.yaxis.tick_right()
+    ax.set_title("%s\n%s, %d of %d regions" % (title, method, m.shape[0], n0))
+    cax = fig.add_axes([0.88, 0.1, 0.025, 0.75])
+    fig.colorbar(im, cax=cax)
+    fig.savefig(out_png, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    with open(out_tsv, "w") as fh:
+        fh.write("\t" + "\t".join(labels) + "\n")
+        for i, lab in enumerate(labels):
+            fh.write(lab + "\t" + "\t".join("%.4f" % v for v in c[i]) + "\n")
+    print("%s correlation on %d of %d regions" % (method, m.shape[0], n0))
+
+
 if __name__ == "__main__":
-    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca}
+    cmds = {"flank": cmd_flank, "zmax": cmd_zmax, "peaks": cmd_peaks, "pca": cmd_pca, "corr": cmd_corr}
     if len(sys.argv) < 3 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](*sys.argv[2:])

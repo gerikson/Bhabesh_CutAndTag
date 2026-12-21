@@ -36,6 +36,10 @@
 #   bash tobias.sh                  # everything (hours: ATACorrect and BINDetect are the slow ones)
 #   STEPS="5 6" EXPR=tpm.tsv bash tobias.sh   # redo only the network, e.g. with expression
 #
+# Network from a BINDetect run you already have (no BAMs needed; conditions are read from
+# bindetect_results.txt, or give COND_NAMES="A B"):
+#   BINDETECT=/path/footprints/BINDetect OUT=/path/tobias_network STEPS="5 6" bash tobias.sh
+#
 # Output: $OUT (default $PROJ/tobias)/{peaks,merged,atacorrect,footprints,bindetect,network,tables,plots}
 set -euo pipefail
 
@@ -47,6 +51,7 @@ ORG=${ORG:-/data/repository/organisms/GRCm38_ensembl}
 GENOME=${GENOME:-$ORG/genome_fasta/genome.fa}
 GTF=${GTF:-$ORG/gencode/m19/genes.gtf}
 BLACKLIST=${BLACKLIST:-$ORG/DKFZ/GRCm38_General_readAttractingRegions.UseThisOne.bed}
+BINDETECT=${BINDETECT:-$OUT/bindetect}   # BINDetect output folder (existing one: skip steps 1-4)
 MOTIFS=${MOTIFS:-$OUT/ref/JASPAR2024_CORE_vertebrates_non-redundant.jaspar}
 MOTIFS_URL=${MOTIFS_URL:-https://jaspar.elixir.no/download/data/2024/CORE/JASPAR2024_CORE_vertebrates_non-redundant_pfms_jaspar.txt}
 GSIZE=${GSIZE:-mm}
@@ -102,6 +107,12 @@ while read -r c b _; do
 done <<< "$SAMPLES"
 N=${#CON[@]}
 CONDS=(); for c in "${CON[@]+"${CON[@]}"}"; do [[ " ${CONDS[*]+"${CONDS[*]}"} " == *" $c "* ]] || CONDS+=("$c"); done
+BR=$BINDETECT/bindetect_results.txt
+if [[ -n ${COND_NAMES:-} ]]; then read -r -a CONDS <<< "$COND_NAMES"
+elif [[ $N -eq 0 && -s $BR ]]; then   # conditions of an existing BINDetect run
+  read -r -a CONDS <<< "$(head -1 "$BR" | tr '\t' '\n' | sed -n 's/_mean_score$//p' | tr '\n' ' ')"
+fi
+NETONLY=0; [[ $N -eq 0 && -s $BR ]] && NETONLY=1
 LAB=()
 for ((i = 0; i < N; i++)); do
   k=0; for ((j = 0; j <= i; j++)); do [[ ${CON[j]} == "${CON[i]}" ]] && k=$((k + 1)); done
@@ -117,9 +128,16 @@ if has_step 0; then
     find -L "$ATACDIR" -maxdepth 3 -name '*.bam' 2>/dev/null | sort | sed 's/^/      /' | head -60
     echo
   fi
-  [[ $N -gt 0 ]] || die "no samples. Give SAMPLES (condition BAM per line) or SAMPLES_FILE; see the top of this script.
+  if [[ $NETONLY == 1 ]]; then
+    echo "   no BAMs given: network only, from the existing BINDetect run $BINDETECT"
+    echo "   conditions: ${CONDS[*]} ($(( $(wc -l < "$BR") - 1 )) motifs, $(ls -d "$BINDETECT"/*/beds 2>/dev/null | wc -l) with bound-site beds)"
+    for c in "${CONDS[@]}"; do
+      [[ -n $(ls "$BINDETECT"/*/beds/*_"${c}"_bound.bed 2>/dev/null | head -1) ]] || echo "   WARNING: no *_${c}_bound.bed files"
+    done
+  fi
+  [[ $N -gt 0 || $NETONLY == 1 ]] || die "no samples. Give SAMPLES (condition BAM per line) or SAMPLES_FILE; see the top of this script.
        To list candidate BAMs: ATACDIR=/path/to/ATAC/analysis STEPS=0 bash tobias.sh"
-  printf '   %-12s %-10s %7s %10s %8s  %s\n' label condition size "reads(M)" "chr" path
+  [[ $N -gt 0 ]] && printf '   %-12s %-10s %7s %10s %8s  %s\n' label condition size "reads(M)" "chr" path
   for ((i = 0; i < N; i++)); do
     b=${BAM[i]}
     [[ -s $b ]] || die "${LAB[i]}: $b not found"
@@ -128,26 +146,27 @@ if has_step 0; then
     st=$(chroms "$b" | awk '/^chr/ { c = 1 } END { print c ? "chr1" : "1" }')
     printf '   %-12s %-10s %7s %10s %8s  %s\n' "${LAB[i]}" "${CON[i]}" "$(du -hL "$b" | cut -f1)" "$nr" "$st" "$b"
   done
-  echo "   conditions: ${CONDS[*]}"
+  [[ $NETONLY == 1 ]] || echo "   conditions: ${CONDS[*]}"
   [[ ${#CONDS[@]} -ge 1 ]] || die "no conditions"
   for f in "$GENOME" "$GTF" "$BLACKLIST"; do [[ -s $f ]] || die "$f not found (override GENOME= / GTF= / BLACKLIST=)"; done
   [[ -s $GENOME.fai ]] || samtools faidx "$GENOME"
   # chromosome names must agree between BAMs and FASTA
-  miss=$(comm -23 <(chroms "${BAM[0]}" | grep -E '^(chr)?([1-9]|1[0-9]|X|Y)$' | LC_ALL=C sort) <(cut -f1 "$GENOME.fai" | LC_ALL=C sort) | head -3 | tr '\n' ' ')
-  [[ -z $miss ]] || die "main chromosomes of the BAM ($miss...) are not in $GENOME: different naming or genome version"
+  [[ $N -gt 0 ]] && miss=$(comm -23 <(chroms "${BAM[0]}" | grep -E '^(chr)?([1-9]|1[0-9]|X|Y)$' | LC_ALL=C sort) <(cut -f1 "$GENOME.fai" | LC_ALL=C sort) | head -3 | tr '\n' ' ')
+  [[ -z ${miss:-} ]] || die "main chromosomes of the BAM ($miss...) are not in $GENOME: different naming or genome version"
   echo "   genome: $GENOME"
   echo "   genes:  $GTF"
-  echo "   motifs: $MOTIFS $( [[ -s $MOTIFS ]] && echo '' || echo '(will be downloaded)')"
+  [[ $NETONLY == 1 ]] || echo "   motifs: $MOTIFS $( [[ -s $MOTIFS ]] && echo '' || echo '(will be downloaded)')"
   echo "   expression filter: ${EXPR:-none (all TFs with a motif are kept; give EXPR= to filter, as in the paper)}"
   if [[ -n $EXPR ]]; then
     [[ -s $EXPR ]] || die "EXPR=$EXPR not found"
     hdr=$(head -1 "$EXPR" | tr '\t' ' ')
     for c in "${CONDS[@]}"; do [[ " $hdr " == *" $c "* ]] || echo "   WARNING: no column '$c' in $EXPR (header: $hdr); no filter for $c"; done
   fi
-  echo "   TOBIAS: $(command -v TOBIAS || echo 'NOT FOUND (needed from step 2)')"
-  echo "   MACS:   ${MACS:-NOT FOUND (needed for step 1)}"
+  [[ $NETONLY == 1 ]] || echo "   TOBIAS: $(command -v TOBIAS || echo 'NOT FOUND (needed from step 2)')"
+  [[ $NETONLY == 1 ]] || echo "   MACS:   ${MACS:-NOT FOUND (needed for step 1)}"
 fi
-[[ $N -gt 0 ]] || die "no samples (SAMPLES / SAMPLES_FILE)"
+[[ $N -gt 0 || $NETONLY == 1 ]] || die "no samples (SAMPLES / SAMPLES_FILE)"
+for st in 1 2 3 4; do has_step $st && [[ $N -eq 0 ]] && die "step $st needs BAMs (SAMPLES / SAMPLES_FILE); for the network only use STEPS=\"5 6\""; done
 [[ -s $GENOME.fai ]] || samtools faidx "$GENOME"
 awk -F'\t' -v OFS='\t' '$1 ~ /^(chr)?([1-9]|1[0-9]|X|Y)$/ { print $1, $2 }' "$GENOME.fai" | LC_ALL=C sort -k1,1 > "$G"
 STYLE=$(awk 'NR == 1 { print ($1 ~ /^chr/) ? "chr" : "nochr" }' "$G")
@@ -224,22 +243,22 @@ if has_step 4; then
   echo "   $(grep -c '^>' "$MOTIFS") motifs"
   sig=(); for c in "${CONDS[@]}"; do sig+=("$OUT/footprints/${c}_footprints.bw"); done
   TOBIAS BINDetect --motifs "$MOTIFS" --signals "${sig[@]}" --genome "$GENOME" --peaks "$PK" \
-    --cond_names "${CONDS[@]}" --outdir "$OUT/bindetect" --cores "$THREADS" > "$OUT/bindetect/bindetect.log" 2>&1 \
-    || die "BINDetect failed, see $OUT/bindetect/bindetect.log"
-  echo "   $OUT/bindetect/bindetect_results.txt"
+    --cond_names "${CONDS[@]}" --outdir "$BINDETECT" --cores "$THREADS" > "$OUT/bindetect.log" 2>&1 \
+    || die "BINDetect failed, see $OUT/bindetect.log"
+  echo "   $BR"
 fi
 
 # ---------------------------------------------------------------------------------------------
 W=$OUT/ref/tss_windows.bed
 if has_step 5; then
   echo "== 5. Bound sites in promoter windows (TSS -$UP / +$DOWN)"
-  [[ -s $OUT/bindetect/bindetect_results.txt ]] || die "run step 4 first"
+  [[ -s $BR ]] || die "$BR not found: run step 4 first, or point BINDETECT= to an existing BINDetect folder"
   python3 "$NP" windows --gtf "$GTF" --genome "$G" --up "$UP" --down "$DOWN" --out "$W"
   echo "   $(wc -l < "$W") TSS windows"
   for c in "${CONDS[@]}"; do
     h=$OUT/network/hits_$c.tsv
     # every motif's bound sites in condition c: chr start end motif-folder
-    for d in "$OUT"/bindetect/*/; do
+    for d in "$BINDETECT"/*/; do
       p=$(basename "$d"); f=$d/beds/${p}_${c}_bound.bed
       [[ -s $f ]] && awk -F'\t' -v OFS='\t' -v p="$p" '{ print $1, $2, $3, p }' "$f"
     done | LC_ALL=C sort -S 2G -T "$OUT/tmp" -k1,1 -k2,2n \
@@ -253,6 +272,6 @@ fi
 # ---------------------------------------------------------------------------------------------
 if has_step 6; then
   echo "== 6. Network tables and plots"
-  python3 "$NP" report --outdir "$OUT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" \
+  python3 "$NP" report --outdir "$OUT" --bindetect "$BINDETECT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" \
     ${EXPR:+--expr "$EXPR" --expr-min "$EXPR_MIN"}
 fi

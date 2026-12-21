@@ -68,14 +68,24 @@ def read_tsv(path):
     return hdr, rows
 
 
-def motif_genes(name, lower2gene):
-    name = re.sub(r"\(var\.\d+\)", "", name)
-    out = []
-    for p in re.split(r"::|\+", name):
-        g = lower2gene.get(p.strip().lower())
-        if g and g not in out:
-            out.append(g)
-    return out
+def motif_genes(name, lower2gene, motif_id=""):
+    """Motif name -> mouse genes. Handles JASPAR names (Pou5f1::Sox2, NFYA(var.2)), HOCOMOCO
+    (SOX2_MOUSE.H11MO.0.A) and names with a motif id attached (Sox2_MA0143.4)."""
+    for cand in (name, motif_id):
+        cand = re.sub(r"\(var\.\d+\)", "", cand or "")
+        cand = re.sub(r"\.H1[0-9]MO\..*$", "", cand)
+        out = []
+        for p in re.split(r"::|\+|\s+", cand):
+            p = p.strip()
+            for q in (p, re.sub(r"_(MOUSE|HUMAN)$", "", p), p.split("_")[0], re.sub(r"[_.]?(MA\d+\.\d+)$", "", p)):
+                g = lower2gene.get(q.lower())
+                if g:
+                    if g not in out:
+                        out.append(g)
+                    break
+        if out:
+            return out
+    return []
 
 
 def fnum(x):
@@ -103,12 +113,12 @@ def cmd_report(a):
         lower2gene.setdefault(g.lower(), g)
 
     # BINDetect results
-    hdr, rows = read_tsv(os.path.join(od, "bindetect", "bindetect_results.txt"))
+    hdr, rows = read_tsv(os.path.join(a.bindetect or os.path.join(od, "bindetect"), "bindetect_results.txt"))
     ix = {h: i for i, h in enumerate(hdr)}
     motifs = {}          # prefix -> dict
     for r in rows:
         pre, name = r[ix["output_prefix"]], r[ix["name"]]
-        d = {"name": name, "id": r[ix.get("motif_id", 0)], "genes": motif_genes(name, lower2gene)}
+        d = {"name": name, "id": r[ix.get("motif_id", 0)], "genes": motif_genes(name, lower2gene, r[ix["motif_id"]] if "motif_id" in ix else "")}
         for c in conds:
             d["score_" + c] = fnum(r[ix[c + "_mean_score"]]) if c + "_mean_score" in ix else np.nan
             d["bound_" + c] = fnum(r[ix[c + "_bound"]]) if c + "_bound" in ix else np.nan
@@ -119,6 +129,11 @@ def cmd_report(a):
     diff_cols = [h for h in hdr if h.endswith("_change")]
     mapped = sum(1 for d in motifs.values() if d["genes"])
     print(f"   {len(motifs)} motifs, {mapped} mapped to mouse genes")
+    un = [d["name"] for d in motifs.values() if not d["genes"]]
+    with open(os.path.join(tdir, "motifs_unmapped.txt"), "w") as o:
+        o.write("\n".join(un) + ("\n" if un else ""))
+    if un:
+        print(f"   not mapped ({len(un)}, see tables/motifs_unmapped.txt): {', '.join(un[:8])}{' ...' if len(un) > 8 else ''}")
     if not mapped:
         sys.exit("ERROR: no motif name matched a gene symbol of the GTF")
     tf2motifs = defaultdict(list)
@@ -326,6 +341,7 @@ def main():
     w.add_argument("--out", required=True)
     r = sp.add_parser("report")
     r.add_argument("--outdir", required=True)
+    r.add_argument("--bindetect", help="BINDetect folder (default OUTDIR/bindetect)")
     r.add_argument("--conds", nargs="+", required=True)
     r.add_argument("--windows", required=True)
     r.add_argument("--expr")

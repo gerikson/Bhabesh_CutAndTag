@@ -31,7 +31,7 @@ BAMSRC=${BAMSRC:-bowtie2}
 NSHUF=${NSHUF:-5}
 PEAKDIR=${PEAKDIR:-$PROJ/wt_stages/peaksets}
 RMSK=${RMSK:-$OUT/ref/rmsk.mm10.txt.gz}
-RMSK_URL=https://hgdownload.soe.ucsc.edu/goldenPath/mm10/database/rmsk.txt.gz
+RMSK_URL=${RMSK_URL:-https://hgdownload.soe.ucsc.edu/goldenPath/mm10/database/rmsk.txt.gz}
 
 SRC_2C=${SRC_2C:-$PROJ/2cell_mapping}
 SRC_MO=${SRC_MO:-/data/akhtar/sequencing_data12/20261113_AV251009_2617661557_lanes_1_2/Analysis_4099_Tripathy_Akhtar/CUTandTag-seq_mm10_spike_dm6}
@@ -119,7 +119,17 @@ if has_step 1; then
   echo "== 1. RepeatMasker annotation"
   if [[ ! -s $RMSK ]]; then
     echo "   downloading $RMSK_URL"
-    if command -v wget >/dev/null; then wget -q -O "$RMSK.part" "$RMSK_URL"; else curl -sSfL -o "$RMSK.part" "$RMSK_URL"; fi
+    ok=0
+    if command -v wget >/dev/null && wget -q -O "$RMSK.part" "$RMSK_URL"; then ok=1
+    elif command -v curl >/dev/null && curl -sSfL -o "$RMSK.part" "$RMSK_URL"; then ok=1; fi
+    if [[ $ok != 1 ]] || ! zcat -f "$RMSK.part" 2>/dev/null | head -1 | awk -F'\t' 'NF >= 16 { f = 1 } END { exit !f }'; then
+      rm -f "$RMSK.part"
+      die "could not download the RepeatMasker file (no internet or SSL error on this machine).
+       Download it on another machine and copy it here:
+         wget $RMSK_URL   (or open the link in a browser)
+         scp rmsk.txt.gz <you>@<server>:$RMSK
+       or point to an existing copy: RMSK=/path/rmsk.txt.gz bash repeats.sh"
+    fi
     mv "$RMSK.part" "$RMSK"
   fi
   # main mouse chromosomes as named in the BAM (1..19, X, Y; with or without "chr")

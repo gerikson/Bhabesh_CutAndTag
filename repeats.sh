@@ -59,7 +59,23 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 RP=$HERE/repeats.py
 die() { echo "ERROR: $*" >&2; exit 1; }
 has_step() { [[ " $STEPS " == *" $1 "* ]]; }
-for t in samtools bedtools python3 awk sort; do command -v $t >/dev/null || die "$t not in PATH"; done
+# missing samtools / bedtools: try the cluster's environment modules (module load <tool>)
+load_module() {
+  if ! type module >/dev/null 2>&1; then
+    for f in /etc/profile.d/modules.sh /etc/profile.d/lmod.sh /usr/share/lmod/lmod/init/bash \
+             /usr/share/Modules/init/bash; do
+      [[ -f $f ]] && { set +u; source "$f" >/dev/null 2>&1 || true; set -u; break; }
+    done
+  fi
+  type module >/dev/null 2>&1 || return 0
+  set +eu; module load "$1" >/dev/null 2>&1; set -eu
+  command -v "$1" >/dev/null && echo "   (module load $1)"
+  return 0
+}
+for t in samtools bedtools; do command -v $t >/dev/null || load_module $t; done
+for t in samtools bedtools python3 awk sort; do
+  command -v $t >/dev/null || die "$t not in PATH (and 'module load $t' did not provide it)"
+done
 mkdir -p "$OUT"/{ref,counts,peaks,tables,plots,tmp}
 
 LAB=(); STG=(); TYP=(); SRC=(); NAM=()

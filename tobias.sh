@@ -263,20 +263,36 @@ if has_step 5; then
   for c in "${CONDS[@]}"; do
     h=$OUT/network/hits_$c.tsv
     # every motif's bound sites in condition c: chr start end motif-folder
+    sites=$OUT/tmp/sites_$c.bed
+    # every motif's bound sites in condition c (main chromosomes): chr start end motif-folder peak
     for d in "$BINDETECT"/*/; do
       p=$(basename "$d"); f=$d/beds/${p}_${c}_bound.bed
-      [[ -s $f ]] && awk -F'\t' -v OFS='\t' -v p="$p" '{ print $1, $2, $3, p }' "$f"
-    done | LC_ALL=C sort -S 2G -T "$OUT/tmp" -k1,1 -k2,2n \
-      | bedtools intersect -sorted -a - -b "$W" -wa -wb \
-      | awk -F'\t' -v OFS='\t' '{ n[$4 "\t" $8]++ } END { for (k in n) print k, n[k] }' \
+      [[ -s $f ]] && awk -F'\t' -v OFS='\t' -v p="$p" -v G="$G" 'BEGIN { while ((getline l < G) > 0) { split(l, a, "\t"); ok[a[1]] = 1 } }
+          ($1 in ok) { print $1, $2, $3, p, (NF >= 9 ? $7 ":" $8 "-" $9 : ".") }' "$f"
+    done > "$sites"
+    bedtools intersect -a "$sites" -b "$W" -wa -wb \
+      | awk -F'\t' -v OFS='\t' '{ n[$4 "\t" $9]++ } END { for (k in n) print k, n[k] }' \
       | LC_ALL=C sort -k1,1 -k2,2 > "$h"
-    echo "   $c: $(cut -f1 "$h" | sort -u | wc -l) motifs with bound sites near $(cut -f2 "$h" | sort -u | wc -l) genes"
+    read -r ns npk < <(awk -F'\t' '{ n++; pk[$5] = 1 } END { print n + 0, length(pk) }' "$sites")
+    nin=$(bedtools intersect -u -a "$sites" -b "$W" | wc -l)
+    echo "   $c: $ns bound sites in $npk peaks; $nin sites in TSS windows ->" \
+         "$(cut -f1 "$h" | sort -u | wc -l) motifs near $(cut -f2 "$h" | sort -u | wc -l) genes"
+    rm -f "$sites"
   done
 fi
 
 # ---------------------------------------------------------------------------------------------
 if has_step 6; then
   echo "== 6. Network tables and plots"
-  python3 "$NP" report --outdir "$OUT" --bindetect "$BINDETECT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" \
+  PY=${PY:-python3}
+  if ! "$PY" -c 'import matplotlib' 2>/dev/null; then   # TOBIAS's own python has matplotlib
+    t=$(command -v TOBIAS || true)
+    for q in ${t:+"$(dirname "$t")/python3"} ${t:+"$(dirname "$t")/python"}; do
+      [[ -x $q ]] && "$q" -c 'import matplotlib, numpy' 2>/dev/null && { PY=$q; break; }
+    done
+  fi
+  "$PY" -c 'import matplotlib' 2>/dev/null || die "no python with matplotlib. Activate an env that has it (e.g. the
+       one you ran TOBIAS from: conda activate <env>), or give PY=/path/to/python, then rerun with STEPS=6"
+  "$PY" "$NP" report --outdir "$OUT" --bindetect "$BINDETECT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" \
     ${EXPR:+--expr "$EXPR" --expr-min "$EXPR_MIN"}
 fi

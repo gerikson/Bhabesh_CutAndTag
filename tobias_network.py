@@ -68,6 +68,35 @@ def read_tsv(path):
     return hdr, rows
 
 
+# human motif names whose mouse gene has another symbol (GRCm38 / gencode m19)
+ALIAS = {"tbxt": ["T", "Tbxt"], "tp53": ["Trp53"], "tp63": ["Trp63"], "tp73": ["Trp73"],
+         "dux4": ["Dux", "Duxf3"], "duxa": ["Duxbl1", "Duxbl2", "Duxbl3"], "pou5f1b": ["Pou5f1"],
+         "znf384": ["Zfp384"], "znf143": ["Zfp143"], "znf281": ["Zfp281"], "znf263": ["Zfp263"],
+         "znf740": ["Zfp740"], "znf148": ["Zfp148"], "znf410": ["Zfp410"], "znf416": ["Zfp416"],
+         "znf524": ["Zfp524"], "znf75a": ["Zfp75"], "znf75d": ["Zfp75"], "znf282": ["Zfp282"],
+         "znf317": ["Zfp317"], "znf331": ["Zfp331"], "znf341": ["Zfp341"], "znf460": ["Zfp460"],
+         "znf135": ["Zfp135"], "znf136": ["Zfp136"], "znf140": ["Zfp140"], "znf16": ["Zfp16"],
+         "znf189": ["Zfp189"], "znf214": ["Zfp214"], "znf257": ["Zfp257"], "znf320": ["Zfp320"],
+         "znf449": ["Zfp449"], "znf454": ["Zfp454"], "znf549": ["Zfp549"], "znf667": ["Zfp667"],
+         "znf680": ["Zfp680"], "znf682": ["Zfp682"], "znf708": ["Zfp708"], "znf768": ["Zfp768"],
+         "znf8": ["Zfp128"], "znf85": ["Zfp85"], "znf93": ["Zfp93"], "znf354c": ["Zfp354c"],
+         "znf354a": ["Zfp354a"], "znf418": ["Zfp418"], "znf436": ["Zfp436"], "znf530": ["Zfp530"],
+         "znf574": ["Zfp574"], "znf610": ["Zfp610"], "znf652": ["Zfp652"], "znf701": ["Zfp701"],
+         "znf784": ["Zfp784"], "znf281": ["Zfp281"], "znf324": ["Zfp324"], "znf331": ["Zfp331"]}
+
+
+def lookup(q, lower2gene):
+    q = q.lower()
+    if q in lower2gene:
+        return lower2gene[q]
+    for alt in ALIAS.get(q, []):
+        if alt.lower() in lower2gene:
+            return lower2gene[alt.lower()]
+    if q.startswith("znf"):                     # human ZNFxxx -> mouse Zfpxxx, if it exists
+        return lower2gene.get("zfp" + q[3:])
+    return None
+
+
 def motif_genes(name, lower2gene, motif_id=""):
     """Motif name -> mouse genes. Handles JASPAR names (Pou5f1::Sox2, NFYA(var.2)), HOCOMOCO
     (SOX2_MOUSE.H11MO.0.A) and names with a motif id attached (Sox2_MA0143.4)."""
@@ -78,7 +107,7 @@ def motif_genes(name, lower2gene, motif_id=""):
         for p in re.split(r"::|\+|\s+", cand):
             p = p.strip()
             for q in (p, re.sub(r"_(MOUSE|HUMAN)$", "", p), p.split("_")[0], re.sub(r"[_.]?(MA\d+\.\d+)$", "", p)):
-                g = lower2gene.get(q.lower())
+                g = lookup(q, lower2gene)
                 if g:
                     if g not in out:
                         out.append(g)

@@ -51,6 +51,7 @@ ORG=${ORG:-/data/repository/organisms/GRCm38_ensembl}
 GENOME=${GENOME:-$ORG/genome_fasta/genome.fa}
 GTF=${GTF:-$ORG/gencode/m19/genes.gtf}
 BLACKLIST=${BLACKLIST:-$ORG/DKFZ/GRCm38_General_readAttractingRegions.UseThisOne.bed}
+BINDETECT_SET=${BINDETECT:-}
 BINDETECT=${BINDETECT:-$OUT/bindetect}   # BINDetect output folder (existing one: skip steps 1-4)
 MOTIFS=${MOTIFS:-$OUT/ref/JASPAR2024_CORE_vertebrates_non-redundant.jaspar}
 MOTIFS_URL=${MOTIFS_URL:-https://jaspar.elixir.no/download/data/2024/CORE/JASPAR2024_CORE_vertebrates_non-redundant_pfms_jaspar.txt}
@@ -113,6 +114,10 @@ elif [[ $N -eq 0 && -s $BR ]]; then   # conditions of an existing BINDetect run
   read -r -a CONDS <<< "$(head -1 "$BR" | tr '\t' '\n' | sed -n 's/_mean_score$//p' | tr '\n' ' ')"
 fi
 NETONLY=0; [[ $N -eq 0 && -s $BR ]] && NETONLY=1
+if [[ $N -eq 0 && -n ${BINDETECT_SET:-} && ! -s $BR ]]; then
+  die "BINDETECT=$BINDETECT has no bindetect_results.txt. Contents:
+$(ls "$BINDETECT" 2>&1 | head -8 | sed 's/^/       /')"
+fi
 LAB=()
 for ((i = 0; i < N; i++)); do
   k=0; for ((j = 0; j <= i; j++)); do [[ ${CON[j]} == "${CON[i]}" ]] && k=$((k + 1)); done

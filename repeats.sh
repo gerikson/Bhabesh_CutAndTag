@@ -8,7 +8,10 @@
 #
 # Steps
 #   0  find input BAMs and check they contain multi-mapping reads (run this first: STEPS=0)
-#   1  RepeatMasker annotation (UCSC mm10 rmsk), converted to the BAM chromosome names
+#   1  RepeatMasker annotation, converted to the BAM chromosome names. Default: the repository GTF
+#      /data/repository/organisms/GRCm38_ensembl/UCSC/mm10/rmsk.gtf (gene_id "family/class",
+#      transcript_id = subfamily). A UCSC rmsk.txt(.gz) table also works (RMSK=...); if the file is
+#      missing, the UCSC mm10 table is downloaded
 #   2  per sample: properly paired fragments, duplicates removed (flag + coordinates), fragment
 #      midpoint assigned to the repeat it falls in; counts per subfamily, all MAPQ and MAPQ >= 3
 #   3  stage peak sets (wt_stages/peaksets/*_allreps.bed) overlapping repeats vs shuffled peaks
@@ -30,7 +33,7 @@ SORTMEM=${SORTMEM:-4G}
 BAMSRC=${BAMSRC:-bowtie2}
 NSHUF=${NSHUF:-5}
 PEAKDIR=${PEAKDIR:-$PROJ/wt_stages/peaksets}
-RMSK=${RMSK:-$OUT/ref/rmsk.mm10.txt.gz}
+RMSK=${RMSK:-/data/repository/organisms/GRCm38_ensembl/UCSC/mm10/rmsk.gtf}
 RMSK_URL=${RMSK_URL:-https://hgdownload.soe.ucsc.edu/goldenPath/mm10/database/rmsk.txt.gz}
 
 SRC_2C=${SRC_2C:-$PROJ/2cell_mapping}
@@ -118,6 +121,10 @@ RB=$OUT/ref/rmsk.bed
 if has_step 1; then
   echo "== 1. RepeatMasker annotation"
   if [[ ! -s $RMSK ]]; then
+    echo "   $RMSK not found"
+    RMSK=$OUT/ref/rmsk.mm10.txt.gz
+  fi
+  if [[ ! -s $RMSK ]]; then
     echo "   downloading $RMSK_URL"
     ok=0
     if command -v wget >/dev/null && wget -q -O "$RMSK.part" "$RMSK_URL"; then ok=1
@@ -138,12 +145,31 @@ if has_step 1; then
       if (n ~ /^(chr)?([1-9]|1[0-9]|X|Y)$/) print n "\t" l }' | LC_ALL=C sort -k1,1 > "$G"
   [[ $(wc -l < "$G") -ge 20 ]] || die "could not find the main mouse chromosomes in the BAM header"
   style=$(awk 'NR == 1 { print ($1 ~ /^chr/) ? "chr" : "nochr" }' "$G")
-  # UCSC rmsk: 6 genoName 7 genoStart 8 genoEnd 10 strand 11 repName 12 repClass 13 repFamily
-  zcat -f "$RMSK" | awk -F'\t' -v OFS='\t' -v G="$G" -v st="$style" '
+  # two input formats, detected from the first data line:
+  #   GTF  (repository rmsk.gtf): 1 chr 4 start(1-based) 5 end 7 strand, gene_id "family/class",
+  #        transcript_id "subfamily"
+  #   UCSC rmsk table: 6 genoName 7 genoStart 8 genoEnd 10 strand 11 repName 12 repClass 13 repFamily
+  fmt=$( { zcat -f "$RMSK" 2>/dev/null || true; } | awk -F'\t' '!/^#/ { print (NF >= 9 && $9 ~ /gene_id/) ? "gtf" : (NF >= 16 ? "ucsc" : "unknown"); exit }')
+  [[ $fmt != unknown ]] || die "$RMSK is neither a RepeatMasker GTF nor a UCSC rmsk table"
+  echo "   annotation: $RMSK ($fmt)"
+  zcat -f "$RMSK" | awk -F'\t' -v OFS='\t' -v G="$G" -v st="$style" -v fmt="$fmt" '
       BEGIN { while ((getline l < G) > 0) { split(l, a, "\t"); ok[a[1]] = 1 } }
-      { c = $6; if (st == "nochr") sub(/^chr/, "", c); if (!(c in ok)) next
-        cl = $12; fa = $13; sub(/\?$/, "", cl); sub(/\?$/, "", fa)
-        print c, $7, $8, $11, cl, fa, $10 }' | LC_ALL=C sort -S "$SORTMEM" -k1,1 -k2,2n > "$RB"
+      /^#/ { next }
+      { if (fmt == "gtf") {
+          c = $1; s = $4 - 1; e = $5; str = $7
+          g = $9; sub(/.*gene_id "/, "", g); sub(/".*/, "", g)
+          n = $9; sub(/.*transcript_id "/, "", n); sub(/".*/, "", n)
+          if (index(g, "/")) { fa = substr(g, 1, index(g, "/") - 1); cl = substr(g, index(g, "/") + 1) }
+          else { fa = g; cl = g }
+        } else {
+          c = $6; s = $7; e = $8; str = $10; n = $11; cl = $12; fa = $13
+        }
+        if (st == "nochr") sub(/^chr/, "", c); else if (c !~ /^chr/) c = "chr" c
+        if (!(c in ok)) next
+        sub(/\?$/, "", cl); sub(/\?$/, "", fa)
+        print c, s, e, n, cl, fa, str }' | LC_ALL=C sort -S "$SORTMEM" -k1,1 -k2,2n > "$RB"
+  [[ -s $RB ]] || die "no repeats left after matching chromosome names to the BAM ($style)"
+  awk -F'\t' '{ c[$5]++ } END { for (k in c) printf "      %-16s %9d\n", k, c[k] }' "$RB" | sort -k2,2nr | head -12
   echo "   $(wc -l < "$RB") repeats on $(wc -l < "$G") chromosomes ($style naming): $RB"
 fi
 

@@ -32,7 +32,7 @@ CPM and spike-in, standard deepTools heatmap on all peaks (`MAXREG=5000` thins t
 
 H4K16ac over repeat classes / families / subfamilies for the WT stages, with IgG per stage.
 Uses the unfiltered snakePipes `Bowtie2/` BAMs (multi-mappers kept), removes duplicates, assigns
-each fragment midpoint to a RepeatMasker (UCSC mm10) repeat, and compares with the genome share
+each fragment midpoint to a RepeatMasker repeat (default: the repository GRCm38 rmsk.gtf), and compares with the genome share
 (log2 obs/exp) and with the stage's IgG. Also tests stage peaks against shuffled peaks.
 
     STEPS=0 bash repeats.sh     # check the input BAMs first

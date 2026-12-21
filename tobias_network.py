@@ -70,7 +70,8 @@ def read_tsv(path):
 
 # human motif names whose mouse gene has another symbol (GRCm38 / gencode m19)
 ALIAS = {"tbxt": ["T", "Tbxt"], "tp53": ["Trp53"], "tp63": ["Trp63"], "tp73": ["Trp73"],
-         "dux4": ["Dux", "Duxf3"], "duxa": ["Duxbl1", "Duxbl2", "Duxbl3"], "pou5f1b": ["Pou5f1"],
+         "dux4": ["Dux", "Duxf3"], "zscan4": ["Zscan4c", "Zscan4d", "Zscan4a", "Zscan4b", "Zscan4e", "Zscan4f"],
+         "tgif2lx": ["Tgif2lx1", "Tgif2lx2"], "tgif2ly": ["Tgif2lx1"], "ventx": ["Ventx"], "duxa": ["Duxbl1", "Duxbl2", "Duxbl3"], "pou5f1b": ["Pou5f1"],
          "znf384": ["Zfp384"], "znf143": ["Zfp143"], "znf281": ["Zfp281"], "znf263": ["Zfp263"],
          "znf740": ["Zfp740"], "znf148": ["Zfp148"], "znf410": ["Zfp410"], "znf416": ["Zfp416"],
          "znf524": ["Zfp524"], "znf75a": ["Zfp75"], "znf75d": ["Zfp75"], "znf282": ["Zfp282"],

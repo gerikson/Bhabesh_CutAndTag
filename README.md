@@ -37,3 +37,19 @@ each fragment midpoint to a RepeatMasker repeat (default: the repository GRCm38 
 
     STEPS=0 bash repeats.sh     # check the input BAMs first
     bash repeats.sh             # output in $PROJ/repeats/{tables,plots}
+
+## TF footprinting and TF network (`tobias.sh`, `tobias_network.py`)
+
+TOBIAS on (uli)ATAC-seq, as in Bentsen et al. 2020 (Nat Commun 11:4267): MACS2 peaks
+(union) → ATACorrect → FootprintScores → BINDetect (JASPAR 2024 vertebrates) → bound sites in
+TSS −10 kb/+1 kb windows → TF→TF edges per condition (both TFs expressed, if `EXPR` is given).
+Not for CUT&Tag BAMs.
+
+    ATACDIR=/path/to/ATAC/analysis STEPS=0 bash tobias.sh       # list candidate BAMs
+    SAMPLES_FILE=atac_samples.txt STEPS=0 bash tobias.sh        # lines: condition  BAM
+    SAMPLES_FILE=atac_samples.txt EXPR=tpm.tsv bash tobias.sh   # everything
+
+Output in `$PROJ/tobias`: `tables/network_edges.tsv` (load into Cytoscape: source/target),
+`network_nodes.tsv` (degree, footprint score, differential binding per TF),
+`tf_targets_<cond>.tsv` (all bound TF→gene pairs), `plots/network_<cond>.png`, `network_hubs.png`,
+`footprint_scores_variable.png`; TOBIAS's own volcano plots are in `bindetect/`.

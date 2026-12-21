@@ -40,6 +40,12 @@
 # bindetect_results.txt, or give COND_NAMES="A B"):
 #   BINDETECT=/path/footprints/BINDetect OUT=/path/tobias_network STEPS="5 6" bash tobias.sh
 #
+# BINDetect on a small set of peaks (e.g. differential peaks): MODE=diff. Then each peak goes to its
+# nearest gene at any distance (MAXDIST= to cap it, bp) and every gene counts as a target, not only
+# TFs: the result is TF -> gene for those regions, not a genome-wide TF-TF network.
+#   MODE=diff BINDETECT=/path/BINDetect/Morula OUT=/path/tf_network/Morula_diff STEPS="5 6" bash tobias.sh
+#   (separately: ASSIGN=window|nearest, TARGETS=tf|all)
+#
 # Output: $OUT (default $PROJ/tobias)/{peaks,merged,atacorrect,footprints,bindetect,network,tables,plots}
 set -euo pipefail
 
@@ -58,6 +64,13 @@ MOTIFS_URL=${MOTIFS_URL:-https://jaspar.elixir.no/download/data/2024/CORE/JASPAR
 GSIZE=${GSIZE:-mm}
 UP=${UP:-10000}          # promoter window: UP bp upstream ...
 DOWN=${DOWN:-1000}       # ... to DOWN bp downstream of each TSS
+MODE=${MODE:-}           # diff = ASSIGN=nearest TARGETS=all
+[[ $MODE == diff ]] && { ASSIGN=${ASSIGN:-nearest}; TARGETS=${TARGETS:-all}; }
+ASSIGN=${ASSIGN:-window} # window: bound site inside TSS -UP/+DOWN; nearest: peak -> nearest TSS
+TARGETS=${TARGETS:-tf}   # tf: edges only to TF genes (TF-TF network); all: to every gene
+MAXDIST=${MAXDIST:-0}    # nearest: ignore peaks farther than this from any TSS (0 = no limit)
+[[ $ASSIGN == window || $ASSIGN == nearest ]] || { echo "ERROR: ASSIGN must be window or nearest" >&2; exit 1; }
+[[ $TARGETS == tf || $TARGETS == all ]] || { echo "ERROR: TARGETS must be tf or all" >&2; exit 1; }
 EXPR=${EXPR:-}
 EXPR_MIN=${EXPR_MIN:-1}
 TOP=${TOP:-40}           # TFs drawn per network plot
@@ -255,10 +268,12 @@ fi
 
 # ---------------------------------------------------------------------------------------------
 W=$OUT/ref/tss_windows.bed
+TSS=$OUT/ref/tss.bed
 if has_step 5; then
-  echo "== 5. Bound sites in promoter windows (TSS -$UP / +$DOWN)"
+  if [[ $ASSIGN == window ]]; then echo "== 5. Bound sites in promoter windows (TSS -$UP / +$DOWN)"
+  else echo "== 5. Bound sites -> nearest gene of their peak$( [[ $MAXDIST -gt 0 ]] && echo " (<= $MAXDIST bp)")"; fi
   [[ -s $BR ]] || die "$BR not found: run step 4 first, or point BINDETECT= to an existing BINDetect folder"
-  python3 "$NP" windows --gtf "$GTF" --genome "$G" --up "$UP" --down "$DOWN" --out "$W"
+  python3 "$NP" windows --gtf "$GTF" --genome "$G" --up "$UP" --down "$DOWN" --out "$W" --tss "$TSS"
   echo "   $(wc -l < "$W") TSS windows"
   for c in "${CONDS[@]}"; do
     h=$OUT/network/hits_$c.tsv
@@ -268,15 +283,34 @@ if has_step 5; then
     for d in "$BINDETECT"/*/; do
       p=$(basename "$d"); f=$d/beds/${p}_${c}_bound.bed
       [[ -s $f ]] && awk -F'\t' -v OFS='\t' -v p="$p" -v G="$G" 'BEGIN { while ((getline l < G) > 0) { split(l, a, "\t"); ok[a[1]] = 1 } }
-          ($1 in ok) { print $1, $2, $3, p, (NF >= 9 ? $7 ":" $8 "-" $9 : ".") }' "$f"
+          ($1 in ok) { print $1, $2, $3, p, (NF >= 9 && $7 in ok ? $7 ":" $8 "-" $9 : $1 ":" $2 "-" $3) }' "$f"
     done > "$sites"
-    bedtools intersect -a "$sites" -b "$W" -wa -wb \
-      | awk -F'\t' -v OFS='\t' '{ n[$4 "\t" $9]++ } END { for (k in n) print k, n[k] }' \
-      | LC_ALL=C sort -k1,1 -k2,2 > "$h"
     read -r ns npk < <(awk -F'\t' '{ n++; pk[$5] = 1 } END { print n + 0, length(pk) }' "$sites")
-    nin=$(bedtools intersect -u -a "$sites" -b "$W" | wc -l)
-    echo "   $c: $ns bound sites in $npk peaks; $nin sites in TSS windows ->" \
-         "$(cut -f1 "$h" | sort -u | wc -l) motifs near $(cut -f2 "$h" | sort -u | wc -l) genes"
+    if [[ $ASSIGN == window ]]; then
+      bedtools intersect -a "$sites" -b "$W" -wa -wb \
+        | awk -F'\t' -v OFS='\t' '{ n[$4 "\t" $9]++ } END { for (k in n) print k, n[k] }' \
+        | LC_ALL=C sort -k1,1 -k2,2 > "$h"
+      nin=$(bedtools intersect -u -a "$sites" -b "$W" | wc -l)
+      echo "   $c: $ns bound sites in $npk peaks; $nin sites in TSS windows ->" \
+           "$(cut -f1 "$h" | sort -u | wc -l) motifs near $(cut -f2 "$h" | sort -u | wc -l) genes"
+    else
+      # peak centre -> nearest TSS (ties: first); every bound site of the peak -> that gene
+      pg=$OUT/tables/peak_genes_$c.tsv
+      { printf 'peak\tgene\tdistance_to_TSS\n'
+        awk -F'\t' -v OFS='\t' '!seen[$5]++ { id = $5; c = id; sub(/:[^:]*$/, "", c); r = substr(id, length(c) + 2)
+              split(r, b, "-"); m = int((b[1] + b[2]) / 2); print c, m, m + 1, id }' "$sites" \
+          | LC_ALL=C sort -k1,1 -k2,2n \
+          | bedtools closest -a - -b "$TSS" -d -t first \
+          | awk -F'\t' -v OFS='\t' -v md="$MAXDIST" '$8 != "." && $NF >= 0 && (md == 0 || $NF <= md) { print $4, $8, $NF }'
+      } > "$pg"
+      awk -F'\t' -v OFS='\t' 'NR == FNR { if (FNR > 1) g[$1] = $2; next } ($5 in g) { n[$4 "\t" g[$5]]++ }
+          END { for (k in n) print k, n[k] }' "$pg" "$sites" | LC_ALL=C sort -k1,1 -k2,2 > "$h"
+      awk -F'\t' 'FNR > 1 { n++; d[n] = $3 } END { if (!n) { print "   (no peaks assigned)"; exit }
+          asort_(d, n); printf "   peaks -> genes: %d peaks, median distance to TSS %.1f kb\n", n, d[int((n + 1) / 2)] / 1000 }
+          function asort_(a, n,   i, j, t) { for (i = 2; i <= n; i++) { t = a[i]; for (j = i - 1; j > 0 && a[j] > t; j--) a[j + 1] = a[j]; a[j + 1] = t } }' "$pg"
+      echo "   $c: $ns bound sites in $npk peaks -> $(cut -f1 "$h" | sort -u | wc -l) motifs," \
+           "$(cut -f2 "$h" | sort -u | wc -l) genes ($pg)"
+    fi
     rm -f "$sites"
   done
 fi
@@ -293,6 +327,6 @@ if has_step 6; then
   fi
   "$PY" -c 'import matplotlib' 2>/dev/null || die "no python with matplotlib. Activate an env that has it (e.g. the
        one you ran TOBIAS from: conda activate <env>), or give PY=/path/to/python, then rerun with STEPS=6"
-  "$PY" "$NP" report --outdir "$OUT" --bindetect "$BINDETECT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" \
+  "$PY" "$NP" report --outdir "$OUT" --bindetect "$BINDETECT" --conds "${CONDS[@]}" --windows "$W" --top "$TOP" --targets "$TARGETS" \
     ${EXPR:+--expr "$EXPR" --expr-min "$EXPR_MIN"}
 fi

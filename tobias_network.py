@@ -58,6 +58,16 @@ def cmd_windows(a):
     with open(a.out, "w") as o:
         for r in rows:
             o.write("\t".join(map(str, r)) + "\n")
+    if a.tss:   # 1-bp TSS per gene, for nearest-gene assignment
+        t = []
+        for c, s, e, name, gid, st in rows:
+            p = s + a.up if st == "+" else e - 1 - a.up
+            p = min(max(p, s), e - 1)   # windows clipped at chromosome ends
+            t.append((c, p, p + 1, name, gid, st))
+        t.sort(key=lambda r: (r[0].encode(), r[1]))
+        with open(a.tss, "w") as o:
+            for r in t:
+                o.write("\t".join(map(str, r)) + "\n")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -208,12 +218,13 @@ def cmd_report(a):
             n = int(n)
             for tf in d["genes"]:
                 tt.write(f"{tf}\t{d['name']}\t{tgt}\t{n}\t{int(tgt in tfs)}\t{int(is_expr(tf, c))}\t{int(is_expr(tgt, c))}\n")
-                if tgt in tfs and n >= a.min_sites and is_expr(tf, c) and is_expr(tgt, c):
+                if (a.targets == "all" or tgt in tfs) and n >= a.min_sites and is_expr(tf, c) and is_expr(tgt, c):
                     k = (tf, tgt)
                     e[k] = max(e.get(k, 0), n)
         tt.close()
         edges[c] = e
-        print(f"   {c}: {len(e)} TF->TF edges between {len({x for k in e for x in k})} TFs")
+        what = "TF->TF" if a.targets == "tf" else "TF->gene"
+        print(f"   {c}: {len(e)} {what} edges, {len({k[0] for k in e})} TFs -> {len({k[1] for k in e})} genes")
 
     # edge table (Cytoscape: import as network, source/target columns)
     allk = sorted(set().union(*[set(e) for e in edges.values()]))
@@ -258,7 +269,67 @@ def cmd_report(a):
     from matplotlib.colors import TwoSlopeNorm
 
     ref = diff_cols[0] if diff_cols else None
-    for c in conds:
+
+    if a.targets == "all":
+        # target genes: how many TFs / bound sites per condition
+        tg = sorted({k[1] for c in conds for k in edges[c]})
+        with open(os.path.join(tdir, "target_genes.tsv"), "w") as o:
+            o.write("gene\tis_TF\t" + "\t".join(f"n_TFs_{c}\tTFs_{c}" for c in conds) + "\n")
+            by = {c: defaultdict(list) for c in conds}
+            for c in conds:
+                for (s_, t_) in edges[c]:
+                    by[c][t_].append(s_)
+            for g in tg:
+                o.write(f"{g}\t{int(g in tfs)}\t" + "\t".join(f"{len(by[c][g])}\t{','.join(sorted(by[c][g]))}" for c in conds) + "\n")
+        # TF x target gene matrix per condition
+        for c in conds:
+            e = edges[c]
+            if not e:
+                continue
+            rows_ = sorted(outd[c], key=lambda g: (-outd[c][g], g))[:a.top]
+            cnt = defaultdict(int)
+            for (s_, t_) in e:
+                if s_ in rows_:
+                    cnt[t_] += 1
+            cols_ = sorted(cnt, key=lambda g: (-cnt[g], g))[:80]
+            m = np.array([[e.get((r, g), 0) for g in cols_] for r in rows_], float)
+            fig, ax = plt.subplots(figsize=(max(6, 0.16 * len(cols_) + 3), max(5, 0.2 * len(rows_) + 2)))
+            im = ax.imshow(np.log2(m + 1), aspect="auto", cmap="Blues", interpolation="nearest")
+            ax.set_yticks(range(len(rows_)))
+            ax.set_yticklabels([f"{r} ({outd[c][r]})" for r in rows_], fontsize=7)
+            ax.set_xticks(range(len(cols_)))
+            ax.set_xticklabels(cols_, rotation=90, fontsize=6)
+            for lab in ax.get_xticklabels():
+                if lab.get_text() in tfs:
+                    lab.set_fontweight("bold")
+            fig.colorbar(im, ax=ax, shrink=0.5, label="log2(bound sites + 1)")
+            ax.set_title(f"{c}: top {len(rows_)} TFs (number of target genes) x their most shared target genes\n"
+                         f"{len(e)} TF→gene edges, {len(set(t for _, t in e))} genes; bold = gene is a TF", fontsize=10)
+            fig.tight_layout()
+            fig.savefig(os.path.join(pdir, f"tf_target_matrix_{c}.png"), dpi=150)
+            plt.close(fig)
+        # targets per TF: condition 1 vs condition 2
+        if len(conds) == 2:
+            c1, c2 = conds
+            allt = sorted(set(outd[c1]) | set(outd[c2]))
+            x = np.array([outd[c1][g] for g in allt], float)
+            y = np.array([outd[c2][g] for g in allt], float)
+            fig, ax = plt.subplots(figsize=(6.5, 6))
+            ax.scatter(x, y, s=12, c="#7cb5ec", edgecolor="none")
+            lim = max(x.max(), y.max()) * 1.05 + 1
+            ax.plot([0, lim], [0, lim], color="grey", lw=0.8, ls="--")
+            for i in np.argsort(-np.abs(x - y))[:15]:
+                ax.annotate(allt[i], (x[i], y[i]), fontsize=7, xytext=(3, 3), textcoords="offset points")
+            ax.set_xlabel(f"target genes in {c1}")
+            ax.set_ylabel(f"target genes in {c2}")
+            ax.set_title("Target genes per TF (labelled: largest differences)", fontsize=10)
+            for s_ in ("top", "right"):
+                ax.spines[s_].set_visible(False)
+            fig.tight_layout()
+            fig.savefig(os.path.join(pdir, "targets_per_TF_scatter.png"), dpi=150)
+            plt.close(fig)
+
+    for c in (conds if a.targets == "tf" else []):
         e = edges[c]
         if not e:
             continue
@@ -325,7 +396,7 @@ def cmd_report(a):
         if h:
             ax.barh([x[0] for x in h], [x[1] for x in h], color="#7cb5ec")
         ax.set_title(c)
-        ax.set_xlabel("TFs regulated (out-degree)")
+        ax.set_xlabel("TFs regulated (out-degree)" if a.targets == "tf" else "target genes")
         ax.tick_params(axis="y", labelsize=8)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
@@ -356,7 +427,12 @@ def cmd_report(a):
             fig.savefig(os.path.join(pdir, "footprint_scores_variable.png"), dpi=150)
             plt.close(fig)
     print(f"   tables: {tdir}/network_{{edges,nodes}}.tsv, tf_targets_<cond>.tsv")
-    print(f"   plots:  {pdir}/network_<cond>.png, network_hubs.png, footprint_scores_variable.png")
+    if a.targets == "tf":
+        print(f"   plots:  {pdir}/network_<cond>.png, network_hubs.png, footprint_scores_variable.png")
+    else:
+        print(f"   tables: {tdir}/target_genes.tsv, peak_genes_<cond>.tsv")
+        print(f"   plots:  {pdir}/tf_target_matrix_<cond>.png, targets_per_TF_scatter.png, network_hubs.png, "
+              "footprint_scores_variable.png")
 
 
 # ------------------------------------------------------------------------------------------------
@@ -369,6 +445,7 @@ def main():
     w.add_argument("--up", type=int, default=10000)
     w.add_argument("--down", type=int, default=1000)
     w.add_argument("--out", required=True)
+    w.add_argument("--tss", help="also write 1-bp TSS bed here")
     r = sp.add_parser("report")
     r.add_argument("--outdir", required=True)
     r.add_argument("--bindetect", help="BINDetect folder (default OUTDIR/bindetect)")
@@ -378,6 +455,8 @@ def main():
     r.add_argument("--expr-min", type=float, default=1.0)
     r.add_argument("--min-sites", type=int, default=1)
     r.add_argument("--top", type=int, default=40)
+    r.add_argument("--targets", choices=["tf", "all"], default="tf",
+                   help="tf: edges to TF genes only (TF-TF network); all: to every gene")
     a = p.parse_args()
     {"windows": cmd_windows, "report": cmd_report}[a.cmd](a)
 

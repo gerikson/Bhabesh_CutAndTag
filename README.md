@@ -49,6 +49,8 @@ Not for CUT&Tag BAMs.
     SAMPLES_FILE=atac_samples.txt STEPS=0 bash tobias.sh        # lines: condition  BAM
     SAMPLES_FILE=atac_samples.txt EXPR=tpm.tsv bash tobias.sh   # everything
     BINDETECT=/path/footprints/BINDetect OUT=/path/out STEPS="5 6" bash tobias.sh   # network from an existing BINDetect run
+    MODE=diff BINDETECT=/path/BINDetect/Morula OUT=/path/out STEPS="5 6" bash tobias.sh   # BINDetect on differential peaks:
+                                    # peak -> nearest gene, TF -> any gene (tf_target_matrix_<cond>.png, target_genes.tsv)
 
 Output in `$PROJ/tobias`: `tables/network_edges.tsv` (load into Cytoscape: source/target),
 `network_nodes.tsv` (degree, footprint score, differential binding per TF),
